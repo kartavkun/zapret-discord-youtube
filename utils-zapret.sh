@@ -1119,7 +1119,7 @@ add_domain() {
   
   # Проверяем, есть ли уже такой домен
   if grep -Fqx -- "$domain" "$list_file" 2>/dev/null; then
-    echo -e "${YELLOW}Домен $domain уже в списке${RESET}"
+    echo -e "${YELLOW}Домен $domain уже в $list_file${RESET}"
     return 1
   fi
   
@@ -1130,7 +1130,7 @@ add_domain() {
     echo "" >> "$list_file"
   fi
   echo "$domain" >> "$list_file"
-  echo -e "${GREEN}Домен $domain добавлен в список${RESET}"
+  echo -e "${GREEN}Домен $domain добавлен в $list_file${RESET}"
   return 0
 }
 

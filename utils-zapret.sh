@@ -18,7 +18,7 @@ SERVICE_NAME="zapret"
 PROJECT_DIR="$HOME/zapret-configs"
 UPDATE_STATE_DIR="$PROJECT_DIR/.updates"
 UPDATE_BACKUP_DIR="$UPDATE_STATE_DIR/backups"
-UPDATE_BRANCH="main"
+UPDATE_BRANCH="zapret1"
 UPDATE_ARCHIVE_URL="https://codeload.github.com/kartavkun/zapret-discord-youtube/tar.gz/refs/heads/$UPDATE_BRANCH"
 SELECTED_BACKUP_DIR=""
 

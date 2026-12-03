@@ -2,7 +2,7 @@
   description = "Zapret - DPI bypass tool for Discord and YouTube";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     zapret-flowseal = {
       url = "github:Flowseal/zapret-discord-youtube";
       flake = false;

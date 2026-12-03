@@ -1,6 +1,31 @@
 #!/bin/bash
+# ставит zapret2 в ~/zapret: движок, профиль и служба
+# запуск: ./install.sh или bash <(wget -qO- .../install.sh)
+# повторный запуск меняет только профиль, движок и фейки не качает
 
-# Функция для определения доступной утилиты повышения привилегий
+REPO_URL="${REPO_URL:-https://github.com/kartavkun/zapret-discord-youtube.git}"
+# движок и списки, правятся без root
+ZAPRET_DIR="${ZAPRET_DIR:-$HOME/zapret}"
+# движок в подпапке, чтобы config/hostlists/скрипты не мешались с его файлами
+ENGINE_DIR="$ZAPRET_DIR/zapret2"
+# репа со скриптами и стратегиями
+REPO_DIR="$ZAPRET_DIR"
+
+# фейки лежат в репе Flowseal, отдельным пакетом их не собрать
+FLOWSEAL_BIN_URL="https://github.com/Flowseal/zapret-discord-youtube/raw/refs/heads/main/bin"
+
+# dinit-юниты для Chimera берём из форка по пину: поднял коммит - обнови хэши ниже
+DINIT_COMMIT="f4434adba1a6adb53452fd389605bcdfb496f594"
+DINIT_BASE_URL="https://raw.githubusercontent.com/Lintech-1/zapret2/$DINIT_COMMIT/init.d/dinit"
+
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zapret2-install.XXXXXX") || exit 1
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# первый запуск = движка не было, только тогда спрашиваем про alias
+FIRST_INSTALL=0
+# профиль реально применили, а не вышли из меню
+INSTALL_DONE=0
+
 detect_privilege_escalation() {
   if command -v doas &>/dev/null; then
     echo "doas"
@@ -11,16 +36,215 @@ detect_privilege_escalation() {
   elif command -v run0 &>/dev/null; then
     echo "run0"
   else
-    exit 1
+    echo ""
   fi
 }
 
-# Определяем доступную утилиту повышения привилегий
 ELEVATE_CMD=$(detect_privilege_escalation)
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -z "$ELEVATE_CMD" ]; then
+  echo "Не найдены sudo, sudo-rs, doas или run0. Без них службу не поднять."
+  exit 1
+fi
 
-# Проверка активности SELinux
+# от root $HOME уедет в /root, и половина путей будет не та
+if [ "$(id -u)" -eq 0 ]; then
+  echo "Запускайте от своего пользователя, root попросит сам."
+  exit 1
+fi
+
+# нужен настоящий tty для меню и ввода пароля
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+  if [ -e /dev/tty ]; then
+    exec </dev/tty >/dev/tty 2>&1
+  else
+    echo "Нет tty, установщик интерактивный."
+    exit 1
+  fi
+fi
+
+choose_gentoo_emerge_mode() {
+  if [ -n "$GENTOO_EMERGE_MODE" ]; then
+    return 0
+  fi
+
+  while true; do
+    echo "Обнаружен Portage/emerge. Выберите способ установки пакетов:"
+    echo "1. Сборка из исходников (обычный Gentoo способ)"
+    echo "2. Бинарные пакеты через --getbinpkg (если доступны)"
+    read -rp "Введите номер [1/2]: " emerge_choice
+
+    case "$emerge_choice" in
+      1)
+        GENTOO_EMERGE_MODE="source"
+        export GENTOO_EMERGE_MODE
+        break ;;
+      2)
+        GENTOO_EMERGE_MODE="binary"
+        export GENTOO_EMERGE_MODE
+        break ;;
+      *)
+        echo "Неверный выбор. Введите 1 или 2." ;;
+    esac
+  done
+}
+
+emerge_install() {
+  choose_gentoo_emerge_mode
+
+  if [ "$GENTOO_EMERGE_MODE" = "binary" ]; then
+    $ELEVATE_CMD emerge --ask=n --getbinpkg --noreplace --oneshot "$@"
+  else
+    $ELEVATE_CMD emerge --ask=n --noreplace --oneshot "$@"
+  fi
+}
+
+install_packages() {
+  local pm="$1"
+  shift
+
+  case "$pm" in
+    epm)
+      $ELEVATE_CMD epm -i "$@" ;;
+    apt)
+      $ELEVATE_CMD apt update && $ELEVATE_CMD apt install -y --no-install-recommends "$@" ;;
+    apt-get)
+      $ELEVATE_CMD apt-get update && $ELEVATE_CMD apt-get install -y --no-install-recommends "$@" ;;
+    nala)
+      $ELEVATE_CMD nala update && $ELEVATE_CMD nala install -y "$@" ;;
+    yum)
+      $ELEVATE_CMD yum install -y "$@" ;;
+    dnf)
+      $ELEVATE_CMD dnf install -y "$@" ;;
+    pacman)
+      $ELEVATE_CMD pacman -Sy --noconfirm "$@" ;;
+    zypper)
+      $ELEVATE_CMD zypper install -y "$@" ;;
+    xbps-install)
+      $ELEVATE_CMD xbps-install -Sy "$@" ;;
+    slapt-get)
+      $ELEVATE_CMD slapt-get -i --no-prompt "$@" ;;
+    apk)
+      $ELEVATE_CMD apk add "$@" ;;
+    emerge)
+      # на Gentoo пакеты зовутся иначе, сюда попадают только wget/git
+      emerge_install net-misc/wget dev-vcs/git ;;
+    eopkg)
+      $ELEVATE_CMD eopkg update-repo && $ELEVATE_CMD eopkg install "$@" ;;
+    rpm-ostree)
+      echo "ВНИМАНИЕ: rpm-ostree требует перезагрузку после установки пакетов."
+      $ELEVATE_CMD rpm-ostree install "$@"
+      echo "Перезагрузитесь и запустите install.sh снова."
+      exit 0 ;;
+    *)
+      echo "Неизвестный пакетный менеджер: $pm"
+      return 1 ;;
+  esac
+}
+
+detect_pm() {
+  local managers=(nala epm apt apt-get rpm-ostree yum dnf pacman zypper xbps-install slapt-get apk emerge eopkg)
+  local candidate
+
+  for candidate in "${managers[@]}"; do
+    command -v "$candidate" &>/dev/null && { echo "$candidate"; return 0; }
+  done
+
+  return 1
+}
+
+# wget или curl, что найдётся. один хелпер чтобы не плодить ветки по всему скрипту
+fetch() {
+  # $1 = url, $2 = файл или "-" для stdout
+  if command -v wget &>/dev/null; then
+    if [ "$2" = "-" ]; then wget -qO- "$1"; else wget -qO "$2" "$1"; fi
+  elif command -v curl &>/dev/null; then
+    if [ "$2" = "-" ]; then curl -fsSL "$1"; else curl -fsSL -o "$2" "$1"; fi
+  else
+    return 1
+  fi
+}
+
+# wget/curl нужны для движка и фейков, релизному архиву git не требуется
+ensure_fetch_tools() {
+  if command -v wget &>/dev/null || command -v curl &>/dev/null; then
+    return 0
+  fi
+
+  local pm
+  if ! pm=$(detect_pm); then
+    echo "Не нашёл пакетный менеджер. Поставьте wget (или curl) вручную."
+    exit 1
+  fi
+
+  echo "Ставлю wget через $pm..."
+  install_packages "$pm" wget
+}
+
+# git нужен только чтобы клонировать репу, при распакованном архиве не нужен
+ensure_git() {
+  command -v git &>/dev/null && return 0
+
+  local pm
+  if ! pm=$(detect_pm); then
+    echo "Не нашёл пакетный менеджер. Поставьте git вручную."
+    exit 1
+  fi
+
+  echo "Ставлю git через $pm..."
+  install_packages "$pm" git
+}
+
+# iptables и ipset нужны на старте службы: ipset-наборы портов создаются всегда
+ensure_fw_tools() {
+  local fwtype=iptables
+
+  # FWTYPE выбирается в параметрах после профиля, до установки службы
+  if [ -f "$ZAPRET_DIR/config" ]; then
+    fwtype=$(sed -n 's/^FWTYPE=//p' "$ZAPRET_DIR/config" | tail -n 1)
+  fi
+  [ -n "$fwtype" ] || fwtype=iptables
+
+  if [ "$fwtype" = "nftables" ]; then
+    command -v nft &>/dev/null && return 0
+
+    if is_gentoo_linux && command -v emerge &>/dev/null; then
+      emerge_install net-firewall/nftables
+      return
+    fi
+
+    local pm
+    if ! pm=$(detect_pm); then
+      echo "Не нашёл пакетный менеджер. Поставьте nftables вручную."
+      return 1
+    fi
+    echo "Ставлю nftables через $pm..."
+    install_packages "$pm" nftables || {
+      echo "Не удалось поставить nftables."
+      return 1
+    }
+    return
+  fi
+
+  command -v iptables &>/dev/null && command -v ipset &>/dev/null && return 0
+
+  # на Gentoo зависимости ставит prepare_gentoo_linux
+  is_gentoo_linux && return 0
+
+  local pm
+  if ! pm=$(detect_pm); then
+    echo "Не нашёл пакетный менеджер. Поставьте iptables и ipset вручную."
+    return 1
+  fi
+
+  echo "Ставлю iptables и ipset через $pm..."
+  install_packages "$pm" iptables ipset || {
+    echo "Не удалось поставить iptables/ipset."
+    return 1
+  }
+}
+
+# проверка на активный SELinux, getenforce есть не везде
 is_selinux_active() {
   if command -v getenforce &>/dev/null; then
     mode=$(getenforce 2>/dev/null)
@@ -28,7 +252,6 @@ is_selinux_active() {
     return
   fi
 
-  # fallback, если getenforce отсутствует
   if [ -d /sys/fs/selinux ] && [ -e /sys/fs/selinux/enforce ]; then
     val=$(cat /sys/fs/selinux/enforce 2>/dev/null)
     [[ "$val" == "1" || "$val" == "0" ]]
@@ -58,36 +281,6 @@ prepare_chimera_linux() {
   $ELEVATE_CMD apk update
 }
 
-install_gentoo_packages() {
-  local emerge_args=("$@")
-
-  if [ -z "$GENTOO_EMERGE_MODE" ]; then
-    while true; do
-      echo "Обнаружен Gentoo Linux. Выберите способ установки iptables и ipset:"
-      echo "1. Сборка из исходников (обычный Gentoo способ)"
-      echo "2. Бинарные пакеты через --getbinpkg (если доступны)"
-      read -rp "Введите номер [1/2]: " gentoo_choice
-
-      case "$gentoo_choice" in
-        1)
-          GENTOO_EMERGE_MODE="source"
-          break ;;
-        2)
-          GENTOO_EMERGE_MODE="binary"
-          break ;;
-        *)
-          echo "Неверный выбор. Введите 1 или 2." ;;
-      esac
-    done
-  fi
-
-  if [ "$GENTOO_EMERGE_MODE" = "binary" ]; then
-    $ELEVATE_CMD emerge --ask=n --getbinpkg --noreplace --oneshot "${emerge_args[@]}"
-  else
-    $ELEVATE_CMD emerge --ask=n --noreplace --oneshot "${emerge_args[@]}"
-  fi
-}
-
 prepare_gentoo_linux() {
   is_gentoo_linux || return 0
   command -v emerge >/dev/null 2>&1 || return 0
@@ -99,286 +292,637 @@ prepare_gentoo_linux() {
   [ ${#packages[@]} -gt 0 ] || return 0
 
   echo "Для работы zapret на Gentoo нужны iptables и ipset."
-  install_gentoo_packages "${packages[@]}"
+  choose_gentoo_emerge_mode
+  emerge_install "${packages[@]}"
 }
 
-# Основная функция установки
-default_install() {
-  if is_selinux_active; then
-    echo "Обнаружен SELinux. Применяем правила..."
+# --- репа со скриптами и стратегиями ---
 
-    # Запускаем fixfilecontext.sh напрямую без sudo (он сам использует sudo внутри)
-    bash "$SCRIPT_DIR/module/fixfilecontext.sh" || {
-      echo "Ошибка: не удалось запустить fixfilecontext.sh"
-    }
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# код порта кладём рядом с данными: ~/zapret/install.sh, strategies и т.д.
+sync_port() {
+  local src="$1"
+  local item
+
+  [ "$src" = "$ZAPRET_DIR" ] && return 0
+
+  echo "Раскладываю скрипты в $ZAPRET_DIR..."
+  mkdir -p "$ZAPRET_DIR"
+  rm -rf "$ZAPRET_DIR/strategies" "$ZAPRET_DIR/utils" "$ZAPRET_DIR/module" "$ZAPRET_DIR/nixos"
+  for item in install.sh utils-zapret.sh strategies module utils lua flake.nix flake.lock nixos; do
+    [ -e "$src/$item" ] || continue
+    cp -a "$src/$item" "$ZAPRET_DIR/"
+  done
+
+  # списки по умолчанию не затирают пользовательские
+  mkdir -p "$ZAPRET_DIR/hostlists"
+  cp -rn "$src/hostlists/." "$ZAPRET_DIR/hostlists/"
+}
+
+# при `bash <(wget -qO- ...)` рядом скрипта нет, качаем репу во временную папку
+ensure_repo() {
+  local src
+
+  if [ -f "$SCRIPT_DIR/strategies/config.base" ]; then
+    src="$SCRIPT_DIR"
+  else
+    ensure_git
+    src="$TMP_DIR/port"
+    echo "Клонирование репозитория..."
+    if ! git clone --depth 1 "$REPO_URL" "$src"; then
+      echo "Не удалось клонировать $REPO_URL"
+      exit 1
+    fi
+  fi
+
+  sync_port "$src"
+  REPO_DIR="$ZAPRET_DIR"
+}
+
+# --- движок ---
+
+ensure_engine() {
+  if [ -x "$ENGINE_DIR/init.d/sysv/zapret2" ] && [ -x "$ENGINE_DIR/nfq2/nfqws2" ]; then
+    echo "Движок уже стоит: $ENGINE_DIR"
+    return 0
+  fi
+
+  FIRST_INSTALL=1
+  ensure_fetch_tools
+
+  # старая раскладка: движок лежал прямо в ~/zapret, переносим файлы в подпапку
+  if [ -x "$ZAPRET_DIR/nfq2/nfqws2" ]; then
+    echo "Переношу движок в $ENGINE_DIR..."
+    mkdir -p "$ENGINE_DIR"
+    local entry
+    for entry in binaries blockcheck2.d blockcheck2.sh common config.default docs files \
+                 init.d install_bin.sh install_easy.sh install_prereq.sh ip2net ipset \
+                 lua Makefile mdig nfq2 uninstall_easy.sh; do
+      [ -e "$ZAPRET_DIR/$entry" ] && mv "$ZAPRET_DIR/$entry" "$ENGINE_DIR/"
+    done
+  else
+    echo "Определение последней версии zapret2..."
+    ZAPRET_VERSION=$(fetch "https://api.github.com/repos/bol-van/zapret2/releases/latest" - | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+
+    if [ -z "$ZAPRET_VERSION" ]; then
+      echo "GitHub API молчит, смотрю теги через git..."
+      ZAPRET_VERSION=$(git ls-remote --tags https://github.com/bol-van/zapret2.git |
+                      grep -v '\^{}' |
+                      awk -F/ '{print $NF}' |
+                      sort -V |
+                      tail -n 1)
+      if [ -z "$ZAPRET_VERSION" ]; then
+        echo "Не удалось определить версию zapret2."
+        exit 1
+      fi
+    fi
+
+    echo "Последняя версия zapret2: $ZAPRET_VERSION"
+
+    ARCHIVE="zapret2-$ZAPRET_VERSION.tar.gz"
+    if ! fetch "https://github.com/bol-van/zapret2/releases/download/$ZAPRET_VERSION/$ARCHIVE" "$TMP_DIR/$ARCHIVE"; then
+      echo "Не удалось скачать $ARCHIVE"
+      exit 1
+    fi
+
+    if ! tar -xf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR"; then
+      echo "Не удалось распаковать $ARCHIVE"
+      exit 1
+    fi
+
+    ZAPRET_EXTRACT_DIR=$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name 'zapret2-*' | head -n 1)
+    if [ -z "$ZAPRET_EXTRACT_DIR" ] || [ ! -x "$ZAPRET_EXTRACT_DIR/init.d/sysv/zapret2" ]; then
+      echo "В архиве нет zapret2 (init.d/sysv/zapret2)."
+      exit 1
+    fi
+
+    echo "Установка zapret2 в $ENGINE_DIR..."
+    mv "$ZAPRET_EXTRACT_DIR" "$ENGINE_DIR" || exit 1
+  fi
+
+  # symlink на бинарник под нашу архитектуру, nfqws2 живёт в nfq2/
+  if ! ZAPRET_BASE="$ENGINE_DIR" sh "$ENGINE_DIR/install_bin.sh"; then
+    echo "Не удалось подобрать бинарники zapret2."
+    exit 1
+  fi
+}
+
+# демон работает под владельцем установки, иначе после dropcaps не прочтёт ~/zapret
+ensure_wsuser() {
+  [ -d "$ZAPRET_DIR" ] || return 0
+  if ! printf '%s\n' "$(id -un)" > "$ZAPRET_DIR/.wsuser"; then
+    echo "Не удалось записать $ZAPRET_DIR/.wsuser"
+    exit 1
+  fi
+}
+
+# движок ищет config/hostlists/.wsuser рядом с собой, а они наши общие
+ensure_links() {
+  ln -sfn ../config "$ENGINE_DIR/config"
+  ln -sfn ../hostlists "$ENGINE_DIR/hostlists"
+  ln -sfn ../.wsuser "$ENGINE_DIR/.wsuser"
+}
+
+# quic-upgrade.lua нужен ALT13 и FAKE TLS AUTO ALT3/ALT4, движок его не содержит
+ensure_lua() {
+  [ -d "$ENGINE_DIR/lua" ] || return 0
+  # профили с quic_upgrade и wssize_compensate ссылаются на эти файлы, движок их не содержит
+  local name
+  for name in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua; do
+    if ! cp -f "$REPO_DIR/lua/$name" "$ENGINE_DIR/lua/$name"; then
+      echo "Не удалось скопировать lua/$name"
+      exit 1
+    fi
+  done
+}
+
+ensure_fakes() {
+  local fake_dir="$ENGINE_DIR/files/fake"
+  # весь набор Flowseal: utils-zapret умеет подменять активные фейки любым из них
+  # shortcut: список захардкожен, новые файлы у Flowseal добавлять сюда руками
+  local binaries=(
+    "ACTIVE_DISCORD_UDP.bin"
+    "ACTIVE_GAME_UDP.bin"
+    "quic_initial_4pda_to.bin"
+    "quic_initial_5ka_ru.bin"
+    "quic_initial_lemana_pro.bin"
+    "quic_initial_rutube_ru.bin"
+    "quic_initial_steam_chat_com.bin"
+    "quic_initial_steamcommunity_com.bin"
+    "quic_initial_steamstatic_com.bin"
+    "quic_initial_tencent_com.bin"
+    "quic_initial_www_google_com_2.bin"
+    "quic_initial_www_google_com_3.bin"
+    "quic_initial_www_google_com.bin"
+    "stun2.bin"
+    "stun.bin"
+    "tls_clienthello_4pda_to.bin"
+    "tls_clienthello_5ka_ru.bin"
+    "tls_clienthello_awswaf_com.bin"
+    "tls_clienthello_max_ru.bin"
+    "tls_clienthello_sochi_park.bin"
+    "tls_clienthello_steam_chat_com.bin"
+    "tls_clienthello_steamstatic_com.bin"
+    "tls_clienthello_teamspeak_com.bin"
+    "tls_clienthello_www_google_com_2.bin"
+    "tls_clienthello_www_google_com_3.bin"
+    "tls_clienthello_www_google_com.bin"
+    "tls_clienthello_www_sferum_ru.bin"
+  )
+
+  mkdir -p "$fake_dir"
+
+  local binary
+  for binary in "${binaries[@]}"; do
+    [ -f "$fake_dir/$binary" ] && continue
+
+    echo "Скачивание $binary..."
+    if ! fetch "$FLOWSEAL_BIN_URL/$binary" "$fake_dir/$binary"; then
+      # половину файла оставлять нельзя, иначе в следующий раз решим что он есть
+      rm -f "$fake_dir/$binary"
+      echo "Не удалось скачать $binary"
+      exit 1
+    fi
+  done
+}
+
+# cp -n: пользовательские списки не затираем
+ensure_lists() {
+  mkdir -p "$ZAPRET_DIR/hostlists"
+  if ! cp -rn "$REPO_DIR/hostlists/." "$ZAPRET_DIR/hostlists/"; then
+    echo "Не удалось скопировать hostlists."
+    exit 1
+  fi
+}
+
+# --- служба ---
+
+install_systemd_service() {
+  local tmp
+  tmp=$(mktemp)
+  if ! sed "s|@ENGINE_DIR@|$ENGINE_DIR|g" "$REPO_DIR/module/zapret.service" > "$tmp"; then
+    echo "Не удалось собрать zapret.service"
+    rm -f "$tmp"
+    return 1
+  fi
+  # старую службу гасим пока unit ещё прежний, иначе zapret1 останется висеть
+  $ELEVATE_CMD systemctl stop zapret 2>/dev/null || true
+  $ELEVATE_CMD cp "$tmp" /etc/systemd/system/zapret.service
+  rm -f "$tmp"
+  $ELEVATE_CMD systemctl daemon-reload
+  $ELEVATE_CMD systemctl enable zapret
+  if ! $ELEVATE_CMD systemctl restart zapret; then
+    echo "Служба не поднялась. Смотри: journalctl -u zapret -n 50 --no-pager"
+    return 1
+  fi
+}
+
+install_openrc_service() {
+  $ELEVATE_CMD rc-service zapret stop 2>/dev/null || true
+  $ELEVATE_CMD tee /etc/init.d/zapret >/dev/null <<EOF
+#!/sbin/openrc-run
+ZAPRET_INIT="$ENGINE_DIR/init.d/sysv/zapret2"
+start() { "\$ZAPRET_INIT" start; }
+stop() { "\$ZAPRET_INIT" stop; }
+EOF
+  $ELEVATE_CMD chmod 755 /etc/init.d/zapret
+  $ELEVATE_CMD rc-update add zapret default
+  $ELEVATE_CMD rc-service zapret restart
+}
+
+install_runit_service() {
+  $ELEVATE_CMD sv down zapret 2>/dev/null || true
+  $ELEVATE_CMD mkdir -p /etc/sv/zapret
+  # runit не умеет держать демон zapret напрямую, он фонится и выходит, поэтому sleep
+  $ELEVATE_CMD tee /etc/sv/zapret/run >/dev/null <<EOF
+#!/bin/sh
+"$ENGINE_DIR/init.d/sysv/zapret2" stop >/dev/null 2>&1
+"$ENGINE_DIR/init.d/sysv/zapret2" start
+exec sleep infinity
+EOF
+  $ELEVATE_CMD tee /etc/sv/zapret/finish >/dev/null <<EOF
+#!/bin/sh
+"$ENGINE_DIR/init.d/sysv/zapret2" stop
+EOF
+  $ELEVATE_CMD chmod 755 /etc/sv/zapret/run /etc/sv/zapret/finish
+  if [ -d /var/service ]; then
+    $ELEVATE_CMD ln -sf /etc/sv/zapret /var/service/zapret
+  elif [ -d /etc/service ]; then
+    $ELEVATE_CMD ln -sf /etc/sv/zapret /etc/service/zapret
+  fi
+  $ELEVATE_CMD sv up zapret 2>/dev/null || true
+}
+
+install_s6_service() {
+  $ELEVATE_CMD s6-rc -d change zapret 2>/dev/null || true
+
+  # в движке пути /opt/zapret2, подставляем наш ENGINE_DIR
+  $ELEVATE_CMD rm -rf /etc/s6/adminsv/zapret
+  $ELEVATE_CMD mkdir -p /etc/s6/adminsv/zapret
+  local f
+  for f in type up down; do
+    sed "s|/opt/zapret2|$ENGINE_DIR|g" "$ENGINE_DIR/init.d/s6/zapret2/$f" > "$TMP_DIR/s6-$f"
+    $ELEVATE_CMD cp "$TMP_DIR/s6-$f" "/etc/s6/adminsv/zapret/$f"
+  done
+  $ELEVATE_CMD chmod 755 /etc/s6/adminsv/zapret/up /etc/s6/adminsv/zapret/down
+
+  $ELEVATE_CMD mkdir -p /etc/s6/adminsv/default/contents.d
+  $ELEVATE_CMD touch /etc/s6/adminsv/default/contents.d/zapret
+  $ELEVATE_CMD s6-db-reload
+  $ELEVATE_CMD s6-rc -u change zapret
+}
+
+install_dinit_service() {
+  local src="$TMP_DIR/dinit"
+  local spec name expected actual
+  # имя:sha256, считано с файлов в форке
+  local files=(
+    "zapret2:e5821933efd1e4e81db4d7da33aba5a506719d2cdd632af0f4904b082d1408ea"
+    "zapret2-start.sh:2436e7f4277a22c930bc91e2b1c2c588f3fbeeef0fce8b730ee4470c72fefd08"
+    "zapret2-stop.sh:c704110b81a1857c30607523a0fc0992724fd89c3240a0ae8facf9ed49783050"
+  )
+
+  mkdir -p "$src"
+  for spec in "${files[@]}"; do
+    name="${spec%%:*}"
+    expected="${spec#*:}"
+    if ! fetch "$DINIT_BASE_URL/$name" "$src/$name"; then
+      echo "Не удалось скачать dinit-скрипт $name"
+      return 1
+    fi
+    actual=$(sha256sum "$src/$name" | cut -d' ' -f1)
+    if [ "$actual" != "$expected" ]; then
+      echo "Хэш $name не совпал."
+      echo "Файлы в форке изменили: обнови хэши в install.sh."
+      return 1
+    fi
+  done
+
+  # в форке пути /opt/zapret2, у нас движок лежит в ENGINE_DIR
+  for name in zapret2 zapret2-start.sh zapret2-stop.sh; do
+    sed "s|/opt/zapret2|$ENGINE_DIR|g" "$src/$name" > "$src/$name.ready"
+  done
+
+  # обёртки кладём в движок, юнит dinit ищет их по этому пути
+  mkdir -p "$ENGINE_DIR/init.d/dinit"
+  cp "$src/zapret2-start.sh.ready" "$ENGINE_DIR/init.d/dinit/zapret2-start.sh"
+  cp "$src/zapret2-stop.sh.ready" "$ENGINE_DIR/init.d/dinit/zapret2-stop.sh"
+  chmod 755 "$ENGINE_DIR/init.d/dinit/zapret2-start.sh" "$ENGINE_DIR/init.d/dinit/zapret2-stop.sh"
+
+  $ELEVATE_CMD dinitctl stop zapret 2>/dev/null || true
+  $ELEVATE_CMD mkdir -p /etc/dinit.d
+  $ELEVATE_CMD cp "$src/zapret2.ready" /etc/dinit.d/zapret
+  $ELEVATE_CMD dinitctl enable zapret
+  $ELEVATE_CMD dinitctl start zapret
+}
+
+install_service() {
+  if is_selinux_active; then
+    echo "Обнаружен SELinux, применяю правила..."
+    bash "$REPO_DIR/module/fixfilecontext.sh" "$ZAPRET_DIR" || echo "fixfilecontext.sh не отработал"
   fi
 
   prepare_chimera_linux
   prepare_gentoo_linux
 
-  echo "Запуск install_easy.sh..."
-  $ELEVATE_CMD /opt/zapret/install_easy.sh
-  INSTALL_EXIT_CODE=$?
-  if [ $INSTALL_EXIT_CODE -ne 0 ]; then
-    echo -e "install_easy.sh завершился с кодом $INSTALL_EXIT_CODE\n(возможно, вы отменили установку или выбрали выход)."
+  if ! ensure_fw_tools; then
+    exit 1
   fi
 
-  # Проверка на Void Linux и настройка службы через runit
-  if [ -f "/etc/os-release" ] && grep -q "PRETTY_NAME=\"Void Linux\"" /etc/os-release; then
-    echo "Настройка службы zapret для Void Linux через runit..."
-    $ELEVATE_CMD cp -r /opt/zapret/init.d/runit/zapret/ /etc/sv/
-    $ELEVATE_CMD ln -s /etc/sv/zapret /var/service
-    $ELEVATE_CMD sv up zapret
-    echo "Служба zapret настроена и запущена для Void Linux."
+  if [ ! -x "$ENGINE_DIR/init.d/sysv/zapret2" ]; then
+    echo "Нет $ENGINE_DIR/init.d/sysv/zapret2, движок не установлен."
+    exit 1
   fi
 
-  # Проверка на AntiX Linux и настройка службы через runit или sysVinit
-  if [ -f "/usr/local/bin/antix" ]; then
-    if ! command -v sv >/dev/null 2>&1; then
-      echo "Настройка службы zapret для AntiX Linux..."
-      $ELEVATE_CMD ln -s /opt/zapret/init.d/zapret /etc/init.d/
-      $ELEVATE_CMD service zapret start
-      $ELEVATE_CMD update-rd.d zapret defaults
-      echo "Служба zapret настроена и запущена для AntiX Linux."
-    else
-      echo "Настройка службы zapret для AntiX Linux..."
-      $ELEVATE_CMD cp -r /opt/zapret/init.d/runit/zapret/ /etc/sv/
-      $ELEVATE_CMD ln -s /etc/sv/zapret/ /etc/service/
-      $ELEVATE_CMD sv up zapret
-      echo "Служба zapret настроена и запущена для AntiX Linux."
-    fi
-  fi
-
-  # Проверка на Slackware и настройка службы через sysv
-  if [ -f "/etc/os-release" ] && grep -q "^NAME=Slackware$" /etc/os-release; then
-    echo "Настройка службы zapret для Slackware..."
-    $ELEVATE_CMD ln -s /opt/zapret/init.d/sysv/zapret /etc/rc.d/rc.zapret
-    $ELEVATE_CMD chmod +x /etc/rc.d/rc.zapret
-    $ELEVATE_CMD /etc/rc.d/rc.zapret start
-    echo -e "\n# Запуск службы zapret\nif [ -x /etc/rc.d/rc.zapret ]; then\n  /etc/rc.d/rc.zapret start\nfi" | $ELEVATE_CMD tee -a /etc/rc.d/rc.local
-    echo "Служба zapret настроена и запущена для Slackware."
-  fi
-
-  # Проверка на Secureblue и настройка systemd
-  if [ -f "/etc/os-release" ] && grep -qi "secureblue" /etc/os-release; then
-    echo "Настройка службы zapret для Secureblue..."
-    
-    # Включаем tcp_timestamps если отключен
-    if [ "$(sysctl -n net.ipv4.tcp_timestamps 2>/dev/null)" = "0" ]; then
-      run0 sh -c 'echo "net.ipv4.tcp_timestamps = 1" > /etc/sysctl.d/90-zapret-tcp-timestamps.conf'
-      run0 sysctl -w net.ipv4.tcp_timestamps=1 >/dev/null
-    fi
-    
-    # Установка правильных прав на hostlists
-    chmod 755 /opt/zapret/hostlists/
-    chmod -R 644 /opt/zapret/hostlists/*
-    $ELEVATE_CMD chcon -t bin_t /opt/zapret/init.d/sysv/zapret
-    $ELEVATE_CMD cp /opt/zapret/init.d/systemd/*.service /etc/systemd/system/ 2>/dev/null || true
-    ujust override-enable-module nfnetlink_queue
-    $ELEVATE_CMD modrope nfnetlink_queue
-    /opt/zapret/install_bin.sh
-    $ELEVATE_CMD systemctl enable zapret
-    $ELEVATE_CMD systemctl start zapret
-    echo "Служба zapret настроена и запущена для Secureblue."
-  fi
-
-  # Проверка на ALT Linux и настройка systemd
-  if [ -f "/etc/os-release" ] && grep -qi "altlinux" /etc/os-release; then
-    echo "Настройка службы zapret для ALT Linux..."
-    
-    # Установка bind-utils если отсутствует
-    if ! rpm -q bind-utils >/dev/null 2>&1; then
-      echo "Установка bind-utils..."
-      $ELEVATE_CMD apt-get install -y bind-utils
-    fi
-    
-    # Добавляем PATH в .bashrc если отсутствует
-    if ! grep -q 'export PATH=\$PATH:/sbin:/usr/sbin' "$HOME/.bashrc" 2>/dev/null; then
-      echo 'export PATH=$PATH:/sbin:/usr/sbin' >> "$HOME/.bashrc"
-    fi
-    
-    # Включаем tcp_timestamps если отключен
-    if [ "$(sysctl -n net.ipv4.tcp_timestamps 2>/dev/null)" = "0" ]; then
-      echo "net.ipv4.tcp_timestamps = 1" | $ELEVATE_CMD tee /etc/sysctl.d/90-zapret-tcp-timestamps.conf >/dev/null
-      $ELEVATE_CMD sysctl -w net.ipv4.tcp_timestamps=1 >/dev/null
-    fi
-    
-    /opt/zapret/install_bin.sh
-    $ELEVATE_CMD cp /opt/zapret/init.d/systemd/*.service /etc/systemd/system/ 2>/dev/null || true
-    $ELEVATE_CMD systemctl enable zapret
-    $ELEVATE_CMD systemctl start zapret
-    echo "Служба zapret настроена и запущена для ALT Linux."
-  fi
-
-  # Проверка на атомичные дистрибутивы (Bazzite, Bluefin, Aurora, Silverblue, blue-build и любые ostree-образы)
-  # /run/ostree-booted создается при загрузке в любом ostree-образе, независимо от имени дистрибутива
-  if [ -f /run/ostree-booted ]; then
-    echo "Обнаружен атомичный дистрибутив. Настройка службы zapret..."
-    $ELEVATE_CMD cp /opt/zapret/init.d/systemd/*.service /etc/systemd/system/ 2>/dev/null || true
-    $ELEVATE_CMD systemctl enable zapret
-    $ELEVATE_CMD systemctl start zapret
-    echo "Служба zapret настроена и запущена."
-  fi
-
-  # Определение системы инициализации для остальных дистрибутивов
   INIT_SYSTEM=$(ps -p 1 -o comm= 2>/dev/null)
 
-  # Специальная обработка для Artix Linux - установка iptables с суффиксом init
-  if [ -f "/etc/os-release" ] && grep -qi "artix" /etc/os-release; then
-    echo "Обнаружен Artix Linux. Проверка iptables для $INIT_SYSTEM..."
-    
-    declare -A iptables_map=(
-      ["dinit"]="iptables-dinit"
-      ["s6-svscan"]="iptables-s6"
-      ["runit-init"]="iptables-runit"
-      ["runit"]="iptables-runit"
-    )
-    
-    pkg="${iptables_map[$INIT_SYSTEM]:-iptables-openrc}"
-    
-    if ! pacman -Q "$pkg" >/dev/null 2>&1; then
-      echo "Установка $pkg..."
-      $ELEVATE_CMD pacman -S --noconfirm "$pkg"
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    echo "Служба через systemd..."
+    install_systemd_service
+  elif command -v rc-service >/dev/null 2>&1; then
+    echo "Служба через OpenRC..."
+    install_openrc_service
+  elif command -v sv >/dev/null 2>&1 && [ -d /etc/sv ]; then
+    echo "Служба через runit..."
+    install_runit_service
+  elif command -v s6-rc >/dev/null 2>&1 && [ -d /etc/s6/adminsv ]; then
+    echo "Служба через s6..."
+    install_s6_service
+  elif command -v dinitctl >/dev/null 2>&1 && [ -d /etc/dinit.d ]; then
+    echo "Служба через dinit..."
+    install_dinit_service
+  elif [ "$INIT_SYSTEM" = init ]; then
+    echo "Служба через sysvinit..."
+    $ELEVATE_CMD service zapret stop 2>/dev/null || true
+    $ELEVATE_CMD ln -sf "$ENGINE_DIR/init.d/sysv/zapret2" /etc/init.d/zapret
+    if command -v update-rc.d >/dev/null 2>&1; then
+      $ELEVATE_CMD update-rc.d zapret defaults
+    elif command -v chkconfig >/dev/null 2>&1; then
+      $ELEVATE_CMD chkconfig --add zapret
+      $ELEVATE_CMD chkconfig zapret on
     fi
-  fi
-
-  # Настройка для dinit
-  if [ "$INIT_SYSTEM" = "dinit" ]; then
-    echo "Настройка службы zapret для dinit..."
-       
-    # Создание директории для dinit скриптов
-    $ELEVATE_CMD mkdir -p /opt/zapret/init.d/dinit/
-    
-    # URL для скачивания файлов из форка
-    DINIT_COMMIT="0f9f0bd74e1dca5f6a3def00bf88d7bf177cab2a"
-    DINIT_BASE_URL="https://raw.githubusercontent.com/Lintech-1/zapret/$DINIT_COMMIT/init.d/dinit"
-    
-    # Скачивание файлов dinit
-    echo "Скачивание файлов dinit из репозитория..."
-    curl -fsSL "$DINIT_BASE_URL/zapret-start.sh" -o /opt/zapret/init.d/dinit/zapret-start.sh
-    curl -fsSL "$DINIT_BASE_URL/zapret-stop.sh" -o /opt/zapret/init.d/dinit/zapret-stop.sh
-    curl -fsSL "$DINIT_BASE_URL/zapret" -o /opt/zapret/init.d/dinit/zapret
-    $ELEVATE_CMD chmod 755 /opt/zapret/init.d/dinit/zapret-start.sh /opt/zapret/init.d/dinit/zapret-stop.sh
-    $ELEVATE_CMD chmod 644 /opt/zapret/init.d/dinit/zapret
-    
-    # Создание симлинка на файл сервиса
-    $ELEVATE_CMD ln -sf /opt/zapret/init.d/dinit/zapret /etc/dinit.d/zapret
-    
-    # Включение и запуск сервиса
-    $ELEVATE_CMD dinitctl enable zapret
-    $ELEVATE_CMD dinitctl start zapret
-    
-    echo "Служба zapret настроена и запущена для dinit."
-  fi
-
-  # Настройка для s6
-  if [ "$INIT_SYSTEM" = "s6-svscan" ]; then
-    echo "Настройка службы zapret для s6..."
-    $ELEVATE_CMD cp -r /opt/zapret/init.d/s6/zapret/ /etc/s6/adminsv/
-    $ELEVATE_CMD touch /etc/s6/adminsv/default/contents.d/zapret
-    $ELEVATE_CMD s6-db-reload
-    $ELEVATE_CMD s6-rc -u change zapret
-    echo "Служба zapret настроена и запущена для s6."
-  fi
-
-  # Настройка для runit (кроме Void Linux и AntiX)
-  if [ "$INIT_SYSTEM" = "runit-init" ] || [ "$INIT_SYSTEM" = "runit" ]; then
-    if ! ([ -f "/etc/os-release" ] && grep -q "PRETTY_NAME=\"Void Linux\"" /etc/os-release) && [ ! -f "/usr/local/bin/antix" ]; then
-      echo "Настройка службы zapret для runit..."
-      $ELEVATE_CMD cp -r /opt/zapret/init.d/runit/zapret/ /etc/sv/
-      if [ -d "/var/service" ]; then
-        $ELEVATE_CMD ln -s /etc/sv/zapret /var/service/
-      elif [ -d "/etc/service" ]; then
-        $ELEVATE_CMD ln -s /etc/sv/zapret /etc/service/
-      fi
-      $ELEVATE_CMD sv up zapret
-      echo "Служба zapret настроена и запущена для runit."
-    fi
-  fi
-
-  # Настройка для sysvinit (кроме Slackware, AntiX и OpenRC)
-  if [ "$INIT_SYSTEM" = "init" ]; then
-    if ! command -v rc-service >/dev/null 2>&1 && ! ([ -f "/etc/os-release" ] && grep -q "^NAME=Slackware$" /etc/os-release) && [ ! -f "/usr/local/bin/antix" ]; then
-      echo "Настройка службы zapret для sysvinit..."
-      $ELEVATE_CMD ln -sf /opt/zapret/init.d/sysv/zapret /etc/init.d/zapret
-      if command -v update-rc.d >/dev/null 2>&1; then
-        $ELEVATE_CMD update-rc.d zapret defaults
-      elif command -v chkconfig >/dev/null 2>&1; then
-        $ELEVATE_CMD chkconfig --add zapret
-        $ELEVATE_CMD chkconfig zapret on
-      fi
-      $ELEVATE_CMD service zapret start
-      echo "Служба zapret настроена и запущена для sysvinit."
-    fi
+    $ELEVATE_CMD service zapret start
+  else
+    echo "Неизвестная система инициализации ($INIT_SYSTEM)."
+    echo "Запускайте вручную: sudo $ENGINE_DIR/init.d/sysv/zapret2 start"
   fi
 }
 
-# попытка обеспечить реальный TTY (если есть), иначе пометка noninteractive
-if [ ! -t 0 ] || [ ! -t 1 ]; then
-  if [ -e /dev/tty ]; then
-    exec </dev/tty >/dev/tty 2>&1
-  else
-    NONINTERACTIVE=1
+# --- профиль ---
+
+setup_shell_shortcuts() {
+  local current_shell shell_config alias_dir config_line utils_line
+  current_shell=$(basename "$SHELL")
+
+  declare -A shell_configs=(
+    [bash]="$HOME/.bashrc"
+    [zsh]="$HOME/.zshrc"
+    [fish]="$HOME/.config/fish/config.fish"
+    [ksh]="$HOME/.kshrc"
+    [mksh]="$HOME/.kshrc"
+    [tcsh]="$HOME/.tcshrc"
+    [csh]="$HOME/.tcshrc"
+  )
+
+  shell_config="${shell_configs[$current_shell]}"
+
+  if [ -z "$shell_config" ]; then
+    echo "Неизвестный shell ($current_shell), alias не трогаю"
+    return 0
   fi
-fi
 
-if [ -z "$NONINTERACTIVE" ] && [ -t 1 ]; then
-  clear
-fi
+  [ -f "$shell_config" ] || touch "$shell_config"
 
-# configs/* это только NFQWS_OPT, общая часть в configs/config.base
-install_config() {
+  # в rc пишем $HOME/..., чтобы alias пережил перенос репы
+  alias_dir="${REPO_DIR/#$HOME/\$HOME}"
+  config_line="alias zapret-config='$alias_dir/install.sh'"
+  utils_line="alias zapret-utils='$alias_dir/utils-zapret.sh'"
+
+  # всё уже правильно, файл не трогаем; дубли от старых версий считаем поводом переписать
+  if [ "$(grep -c '^alias zapret-config=' "$shell_config")" = 1 ] &&
+     [ "$(grep -c '^alias zapret-utils=' "$shell_config")" = 1 ] &&
+     grep -qxF "$config_line" "$shell_config" && grep -qxF "$utils_line" "$shell_config"; then
+    echo "Alias уже на месте: $shell_config"
+    return 0
+  fi
+
+  # строк нет вообще: спрашиваем, но отказ помним, чтобы не приставать каждый раз
+  if ! grep -q '^alias zapret-config=' "$shell_config" && ! grep -q '^alias zapret-utils=' "$shell_config"; then
+    [ -f "$ZAPRET_DIR/.no-alias" ] && return 0
+
+    local response
+    echo
+    while true; do
+      echo "Добавить быстрые команды zapret-config и zapret-utils? [Y/n]"
+      read -rp "> " response
+      case "${response,,}" in
+        y|yes|д|да|"") break ;;
+        n|no|н|нет)
+          touch "$ZAPRET_DIR/.no-alias"
+          return 0 ;;
+        *) echo "Ответьте Y/N (или Д/Н)" ;;
+      esac
+    done
+  fi
+
+  # перед записью снимаем прошлый отказ
+  rm -f "$ZAPRET_DIR/.no-alias"
+
+  # строки от старой версии могли смотреть в ~/zapret-configs, переписываем на наш REPO_DIR
+  cp -f "$shell_config" "$shell_config.zapret.bak"
+  sed -i -e '/^alias zapret-config=/d' -e '/^alias zapret-utils=/d' "$shell_config"
+
+  if ! grep -q "# быстрые команды для управления zapret" "$shell_config"; then
+    printf '\n# быстрые команды для управления zapret\n' >> "$shell_config"
+  fi
+
+  printf '%s\n' "$config_line" "$utils_line" >> "$shell_config"
+  echo "Alias записаны в $shell_config (бэкап: $shell_config.zapret.bak)"
+  echo "Открой новый терминал, чтобы они подхватились"
+}
+
+# strategies/* содержат только NFQWS2_OPT, общая часть в strategies/config.base
+validate_config() {
+  local config="$1"
+  local out
+
+  [ -f "$config" ] || return 1
+
+  # без --user: валидация от пользователя, служба запускает от root
+  out=$( (
+    export ZAPRET_BASE="$ENGINE_DIR"
+    . "$config"
+    "$ENGINE_DIR/nfq2/nfqws2" --dry-run --qnum=300 \
+      --lua-init=@"$ENGINE_DIR/lua/zapret-lib.lua" \
+      --lua-init=@"$ENGINE_DIR/lua/zapret-antidpi.lua" \
+      --lua-init=@"$ENGINE_DIR/lua/zapret-auto.lua" $NFQWS2_OPT
+  ) 2>&1 )
+
+  echo "$out" | grep -q "command line parameters verified"
+}
+
+write_config() {
   local strategy="$1"
-  local target="/opt/zapret/config"
+  local target="$ZAPRET_DIR/config"
   local tmp="$target.tmp"
+  local backup="$target.bak"
+  local body="$TMP_DIR/strategy.body"
+  local name
 
-  # имя стратегии в первую строку, его читает utils-zapret.sh
-  # NFQWS_OPT вставляем на место заглушки #NFQWS_OPT= в base
-  if ! {
-    # старые полные конфиги помечены "# [old]" в первой строке, они самодостаточны
-    if head -1 "$strategy" | grep -q '^# \[old\]'; then
-      cat "$strategy"
-    else
-      printf '# %s\n\n' "$(basename "$strategy")"
-      sed -e "/^#NFQWS_OPT=/r $strategy" -e "/^#NFQWS_OPT=/d" "$SCRIPT_DIR/configs/config.base"
+  name=$(basename "$strategy")
+  tail -n +2 "$strategy" > "$body" || { echo "Не прочитать $strategy"; return 1; }
+
+  if head -1 "$strategy" | grep -q '^# \[old\]'; then
+    cat "$strategy" > "$tmp"
+  elif [ -f "$target" ] && grep -q '^NFQWS2_OPT="' "$target"; then
+    # меняем только OPT, остальные параметры пользователя не трогаем
+    cp -f "$target" "$backup"
+    awk -v body="$body" '
+      BEGIN { while ((getline l < body) > 0) b = b l "\n" }
+      /^NFQWS2_OPT="/ { printf "%s", b; skip=1; next }
+      skip { if ($0 == "\"") skip=0; next }
+      { print }
+    ' "$target" > "$tmp"
+    sed -i "1s|.*|# $name|" "$tmp"
+  else
+    if ! {
+      printf '# %s\n\n' "$name"
+      sed -e "/^#NFQWS2_OPT=/r $body" -e "/^#NFQWS2_OPT=/d" "$REPO_DIR/strategies/config.base"
+    } > "$tmp"; then
+      echo "Не удалось записать $tmp"
+      rm -f "$tmp"
+      return 1
     fi
-  } > "$tmp"; then
-    echo "Ошибка: не удалось записать $tmp."
+  fi
+
+  # без NFQWS2_OPT конфиг пустой, рабочий не затираем
+  if ! grep -q '^NFQWS2_OPT="' "$tmp"; then
+    echo "В $name нет NFQWS2_OPT"
     rm -f "$tmp"
     return 1
   fi
 
-  # без NFQWS_OPT конфиг бессмысленный, прежний рабочий не затираем
-  if ! grep -q '^NFQWS_OPT="' "$tmp"; then
-    echo "Ошибка: в $(basename "$strategy") нет NFQWS_OPT."
+  if ! validate_config "$tmp"; then
+    echo "Конфиг $name не прошёл проверку."
     rm -f "$tmp"
+    [ -f "$backup" ] && mv -f "$backup" "$target"
+    rm -f "$body"
     return 1
   fi
 
   mv -f "$tmp" "$target"
+  rm -f "$backup" "$body"
 }
 
-# Собираем список конфигов
+# параметры берём из upstream: те же ask_list/write_config_var, что в install_easy
+run_settings() {
+  local config="$ZAPRET_DIR/config"
+  local backup="$TMP_DIR/config.before"
+
+  if [ ! -f "$config" ]; then
+    echo "Сначала выбери профиль."
+    return 1
+  fi
+
+  cp -f "$config" "$backup" || return 1
+
+  (
+    export UNAME="$(uname)" EXEDIR="$ENGINE_DIR" ZAPRET_BASE="$ENGINE_DIR" ZAPRET_RW="$ZAPRET_DIR" ZAPRET_CONFIG="$config"
+    . "$ENGINE_DIR/common/base.sh"
+    . "$ENGINE_DIR/common/dialog.sh"
+    . "$ENGINE_DIR/common/installer.sh"
+    . "$config"
+
+    echo
+    echo "select firewall type :"
+    ask_list FWTYPE "iptables nftables" "$FWTYPE" && write_config_var FWTYPE
+
+    echo
+    local ipv6_default=N
+    [ "$DISABLE_IPV6" != "1" ] && ipv6_default=Y
+    if ask_yes_no "$ipv6_default" "enable ipv6 support"; then
+      DISABLE_IPV6=0
+    else
+      DISABLE_IPV6=1
+    fi
+    write_config_var DISABLE_IPV6
+
+    echo
+    echo "select flow offload :"
+    ask_list FLOWOFFLOAD "donttouch none" "$FLOWOFFLOAD" && write_config_var FLOWOFFLOAD
+
+    # как в install_easy: LAN/WAN можно оставить пустыми (NONE/ANY), тогда движок ищет сам.
+    # при nftables + flow offload LAN обязателен, поэтому пустой вариант без имени
+    local iface_opt flow_off=0
+    if [ "$FWTYPE" = nftables ] && { [ "$FLOWOFFLOAD" = software ] || [ "$FLOWOFFLOAD" = hardware ]; }; then
+      flow_off=1
+    fi
+
+    echo
+    echo "select LAN interface :"
+    iface_opt=""
+    [ "$flow_off" = 1 ] || iface_opt=NONE
+    if ask_list IFACE_LAN "${iface_opt:+$iface_opt }$(ls /sys/class/net)" "${IFACE_LAN:-$iface_opt}"; then
+      [ "$IFACE_LAN" = "$iface_opt" ] && IFACE_LAN=""
+      write_config_var IFACE_LAN
+    fi
+
+    echo
+    echo "select WAN interface :"
+    iface_opt=""
+    [ "$flow_off" = 1 ] || iface_opt=ANY
+    if ask_list IFACE_WAN "${iface_opt:+$iface_opt }$(ls /sys/class/net)" "${IFACE_WAN:-$iface_opt}"; then
+      [ "$IFACE_WAN" = "$iface_opt" ] && IFACE_WAN=""
+      write_config_var IFACE_WAN
+    fi
+  )
+
+  if ! validate_config "$config"; then
+    cp -f "$backup" "$config"
+    echo "Конфиг не прошёл проверку, вернул прежний."
+    return 1
+  fi
+
+  # ensure_fw_tools ставит пакет по FWTYPE из конфига, поэтому сначала пробуем его,
+  # иначе выбор nftables падал бы до установки службы
+  if grep -q '^FWTYPE=nftables' "$config" && ! command -v nft >/dev/null 2>&1; then
+    if ! ensure_fw_tools || ! command -v nft >/dev/null 2>&1; then
+      cp -f "$backup" "$config"
+      echo "Для nftables нужен пакет nftables."
+      return 1
+    fi
+  fi
+
+  echo "Параметры сохранены."
+}
+
 choose_config() {
   local dir="$1"
   local entries=()
   local entry
 
-  # config.base это общая часть для всех стратегий, а не стратегия
-  for entry in "$dir"/*; do
-    [ "$(basename "$entry")" = "config.base" ] || entries+=("$entry")
-  done
+  # однозначные номера дополняем нулём: иначе ALT10 встанет раньше ALT2.
+  # LC_ALL=C даёт порядок как в проводнике: ALT, ALT2 ... ALT14
+  # shortcut: хватает до ALT99, дальше нужен нормальный natural sort
+  while IFS= read -r entry; do
+    entries+=("$entry")
+  done < <(
+    for entry in "$dir"/*; do
+      name=$(basename "$entry")
+      [ "$name" = "config.base" ] && continue
+      key=$(printf '%s' "$name" | sed -E 's/([0-9])\)$/0\1)/')
+      printf '%s\t%s\n' "$key" "$entry"
+    done | LC_ALL=C sort -t "$(printf '\t')" -k1,1 | cut -f2-
+  )
 
   if [ ${#entries[@]} -eq 0 ]; then
-    echo "Ошибка: в папке $dir нет файлов или подкаталогов."
+    echo "В $dir нет конфигов."
     exit 1
   fi
 
   while true; do
-    if [ -z "$NONINTERACTIVE" ] && [ -t 1 ]; then
-      clear
-    fi
-
+    clear 2>/dev/null || true
     echo "Выберите конфиг или папку для входа:"
     for i in "${!entries[@]}"; do
       name="$(basename "${entries[$i]}")"
@@ -392,34 +936,53 @@ choose_config() {
 
     read -rp "Введите номер: " choice
 
-    if [ "$choice" = "0" ]; then
-      return 1
-    fi
+    [ "$choice" = "0" ] && return 1
 
     if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#entries[@]}" ]; then
       selected="${entries[$((choice-1))]}"
       if [ -d "$selected" ]; then
         choose_config "$selected" || continue
         return
-      else
-        echo "Установка конфига $(basename "$selected")..."
-        if ! install_config "$selected"; then
-          exit 1
-        fi
-        default_install
-        echo "Установка завершена успешно!"
-        return
       fi
-    else
-      echo "Неверный выбор. Попробуйте снова."
-      echo
+      echo "Установка конфига $(basename "$selected")..."
+      if ! write_config "$selected"; then
+        exit 1
+      fi
+      if ! run_settings; then
+        exit 1
+      fi
+      if ! install_service; then
+        echo "Конфиг записан, но служба не поднялась."
+        exit 1
+      fi
+      echo "Установка завершена успешно!"
+      INSTALL_DONE=1
+      return
     fi
+
+    echo "Неверный выбор. Попробуйте снова."
+    echo
   done
 }
 
-if [ -n "$NONINTERACTIVE" ]; then
-  exit 1
+# --- порядок работы ---
+
+ensure_repo
+ensure_engine
+ensure_wsuser
+ensure_links
+ensure_lua
+ensure_fakes
+ensure_lists
+
+# после переноса или переустановки движка старый юнит смотрит на прежний путь
+if [ "$FIRST_INSTALL" -eq 1 ] && [ -f "$ZAPRET_DIR/config" ]; then
+  echo "Обновляю службу под новый путь движка..."
+  install_service || echo "Служба не поднялась, смотри journal"
 fi
 
-# Запуск выбора с корневого каталога configs
-choose_config "$HOME/zapret-configs/configs"
+clear 2>/dev/null || true
+choose_config "$REPO_DIR/strategies"
+
+# alias проверяем всегда: битые строки от прошлых версий надо переписать
+[ "$INSTALL_DONE" -eq 1 ] && setup_shell_shortcuts

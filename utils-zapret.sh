@@ -7,15 +7,20 @@ RED="\e[31m"
 RESET="\e[0m"
 
 # Пути к файлам
-IPSET_FILE="/opt/zapret/hostlists/ipset-all.txt"
+ZAPRET_DIR="${ZAPRET_DIR:-$HOME/zapret}"
+ENGINE_DIR="$ZAPRET_DIR/zapret2"
+IPSET_FILE="$ZAPRET_DIR/hostlists/ipset-all.txt"
 IPSET_BACKUP="${IPSET_FILE}.backup"
-GAME_FILE="/opt/zapret/hostlists/.game_filter.enabled"
-LIST_GENERAL="/opt/zapret/hostlists/list-general-user.txt"
-LIST_EXCLUDE="/opt/zapret/hostlists/list-exclude-user.txt"
-CONFIG_FILE="/opt/zapret/config"
+GAME_FILE="$ZAPRET_DIR/hostlists/.game_filter.enabled"
+YOUTUBE_WS_FILE="$ZAPRET_DIR/hostlists/.youtube_ws.enabled"
+LIST_GENERAL="$ZAPRET_DIR/hostlists/list-general-user.txt"
+LIST_EXCLUDE="$ZAPRET_DIR/hostlists/list-exclude-user.txt"
+CONFIG_FILE="$ZAPRET_DIR/config"
 IP="203.0.113.113/32"
 SERVICE_NAME="zapret"
-PROJECT_DIR="$HOME/zapret-configs"
+# скрипт знает, где лежит: у пользователя это ~/zapret-configs, у разработчика свой клон
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-$SCRIPT_DIR}"
 UPDATE_STATE_DIR="$PROJECT_DIR/.updates"
 UPDATE_BACKUP_DIR="$UPDATE_STATE_DIR/backups"
 UPDATE_BRANCH="main"
@@ -117,7 +122,7 @@ service_is_active() {
       ;;
     runit) sv status "$SERVICE_NAME" 2>/dev/null | grep -q '^run:' ;;
     s6) s6-rc -a list 2>/dev/null | grep -qx "$SERVICE_NAME" ;;
-    slackware) pgrep -f '/opt/zapret/.*/nfqws|/opt/zapret/.*/tpws|/opt/zapret/nfq/nfqws|/opt/zapret/tpws/tpws' >/dev/null 2>&1 ;;
+    slackware) pgrep -f "$ZAPRET_DIR/.*/nfqws2|$ZAPRET_DIR/nfq2/nfqws2" >/dev/null 2>&1 ;;
     sysvinit) service "$SERVICE_NAME" status >/dev/null 2>&1 ;;
     *) return 1 ;;
   esac
@@ -383,6 +388,63 @@ disable_game_filter() {
   else
     echo -e "${YELLOW}Game Filter уже выключен${RESET}"
   fi
+}
+
+# YouTube WS: режим лежит в hostlists/.youtube_ws.enabled, config.base читает его при старте
+youtube_ws_mode() {
+  sed -n 's/^mode=//p' "$YOUTUBE_WS_FILE" 2>/dev/null | head -n 1
+}
+
+check_youtube_ws() {
+  local mode
+  mode=$(youtube_ws_mode)
+  [ -n "$mode" ] || mode=ws-disorder
+  case "$mode" in
+    disabled)
+      echo -e "YouTube WS: ${YELLOW}выключен${RESET}"
+      ;;
+    ws-fake|ws-disorder|ws-disorder2)
+      echo -e "YouTube WS: ${GREEN}включён ($mode)${RESET}"
+      ;;
+    *)
+      echo -e "YouTube WS: ${YELLOW}включён (неизвестный режим: $mode)${RESET}"
+      ;;
+  esac
+}
+
+set_youtube_ws() {
+  local mode="$1"
+  local label="$2"
+
+  mkdir -p "$(dirname "$YOUTUBE_WS_FILE")"
+  printf 'mode=%s\n' "$mode" > "$YOUTUBE_WS_FILE"
+  echo -e "${GREEN}YouTube WS: $label${RESET}"
+  restart_zapret
+}
+
+youtube_ws_menu() {
+  local mode
+  local choice
+
+  mode=$(youtube_ws_mode)
+  [ -n "$mode" ] || mode=ws-disorder
+
+  echo
+  echo "YouTube WS: $mode"
+  echo "1. Выключить"
+  echo "2. ws-disorder (по умолчанию)"
+  echo "3. ws-disorder2"
+  echo "4. ws-fake"
+  echo "0. Назад"
+  read -rp "Выберите режим: " choice || return 0
+  case "$choice" in
+    1) set_youtube_ws disabled "выключен" ;;
+    2) set_youtube_ws ws-disorder "ws-disorder" ;;
+    3) set_youtube_ws ws-disorder2 "ws-disorder2" ;;
+    4) set_youtube_ws ws-fake "ws-fake" ;;
+    0) ;;
+    *) echo -e "${RED}Неверный выбор${RESET}" ;;
+  esac
 }
 
 # Показ текущей стратегии
@@ -702,7 +764,7 @@ validate_update_source() {
   local source_dir="$1"
   local required_path
 
-  for required_path in setup.sh install.sh utils-zapret.sh configs hostlists utils; do
+  for required_path in install.sh utils-zapret.sh strategies hostlists utils; do
     if [ ! -e "$source_dir/$required_path" ]; then
       echo -e "${RED}Ошибка: в архиве нет $required_path${RESET}"
       return 1
@@ -734,6 +796,14 @@ create_project_backup() {
   tar -C "$PROJECT_DIR" \
     --exclude='./.updates' \
     --exclude='./.git' \
+    --exclude='./zapret2' \
+    --exclude='./hostlists' \
+    --exclude='./config' \
+    --exclude='./.wsuser' \
+    --exclude='./.github' \
+    --exclude='./.gitignore' \
+    --exclude='./.gitattributes' \
+    --exclude='./utils/ci-check.sh' \
     -cf - . | tar -C "$backup_dir/files" -xf - || return 1
 
   {
@@ -743,17 +813,31 @@ create_project_backup() {
   } > "$backup_dir/metadata"
 }
 
+# движок и пользовательские данные при обновлении не трогаем
 clear_project_files() {
   find "$PROJECT_DIR" -mindepth 1 -maxdepth 1 \
     ! -name '.updates' \
     ! -name '.git' \
+    ! -name 'zapret2' \
+    ! -name 'hostlists' \
+    ! -name 'config' \
+    ! -name '.wsuser' \
     -exec rm -rf {} +
 }
 
 copy_project_tree() {
   local source_dir="$1"
 
-  tar -C "$source_dir" -cf - . | tar -C "$PROJECT_DIR" -xf -
+  tar -C "$source_dir" \
+    --exclude='./zapret2' \
+    --exclude='./hostlists' \
+    --exclude='./config' \
+    --exclude='./.wsuser' \
+    --exclude='./.github' \
+    --exclude='./.gitignore' \
+    --exclude='./.gitattributes' \
+    --exclude='./utils/ci-check.sh' \
+    -cf - . | tar -C "$PROJECT_DIR" -xf -
 }
 
 apply_project_update() {
@@ -761,6 +845,17 @@ apply_project_update() {
 
   clear_project_files || return 1
   copy_project_tree "$source_dir"
+}
+
+# стратегии берут lua из движка, поэтому после обновления и отката синхронизируем
+sync_engine_lua() {
+  [ -d "$ENGINE_DIR/lua" ] || return 0
+  local lua_name
+  for lua_name in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua; do
+    [ -f "$PROJECT_DIR/lua/$lua_name" ] || continue
+    cp -f "$PROJECT_DIR/lua/$lua_name" "$ENGINE_DIR/lua/$lua_name" ||
+      echo -e "${YELLOW}Не удалось обновить $lua_name в движке${RESET}"
+  done
 }
 
 update_project_files() {
@@ -843,6 +938,9 @@ update_project_files() {
     return 1
   fi
 
+  # стратегии ссылаются на lua из движка, а в репе файлы обновились
+  sync_engine_lua
+
   mkdir -p "$UPDATE_STATE_DIR"
   printf '%s\n' "$latest_commit" > "$UPDATE_STATE_DIR/current_commit"
   rm -rf "$temp_dir" "$archive_file"
@@ -921,14 +1019,14 @@ project_matches_backup() {
 
   [ -d "$backup_dir/files" ] || return 1
   command -v diff >/dev/null 2>&1 || return 1
-  diff -qr -x .updates -x .git "$PROJECT_DIR" "$backup_dir/files" >/dev/null 2>&1
+  diff -qr -x .updates -x .git -x zapret2 -x hostlists -x config -x .wsuser -x .github -x .gitignore -x .gitattributes -x ci-check.sh "$PROJECT_DIR" "$backup_dir/files" >/dev/null 2>&1
 }
 
 project_matches_tree() {
   local source_dir="$1"
 
   command -v diff >/dev/null 2>&1 || return 1
-  diff -qr -x .updates -x .git "$PROJECT_DIR" "$source_dir" >/dev/null 2>&1
+  diff -qr -x .updates -x .git -x zapret2 -x hostlists -x config -x .wsuser -x .github -x .gitignore -x .gitattributes -x ci-check.sh "$PROJECT_DIR" "$source_dir" >/dev/null 2>&1
 }
 
 rollback_project_update() {
@@ -964,6 +1062,8 @@ rollback_project_update() {
 
   clear_project_files || return 1
   copy_project_tree "$backup_dir/files" || return 1
+  # в бэкапе лежит корневой lua/, движок после обновления остался бы с новыми файлами
+  sync_engine_lua
 
   if grep -q '^from_commit=' "$backup_dir/metadata" 2>/dev/null; then
     from_commit=$(sed -n 's/^from_commit=//p' "$backup_dir/metadata" | head -n 1)
@@ -1036,7 +1136,7 @@ add_domain() {
 
 # Замена активных фейков
 replace_active_fakes() {
-  local fake_dir="/opt/zapret/files/fake"
+  local fake_dir="$ENGINE_DIR/files/fake"
   local active_discord="$fake_dir/ACTIVE_DISCORD_UDP.bin"
   local active_game="$fake_dir/ACTIVE_GAME_UDP.bin"
 
@@ -1158,7 +1258,7 @@ add_domains_menu() {
 
 # Функция запуска тестов zapret
 run_zapret_tests() {
-  local test_script="$HOME/zapret-configs/utils/test-zapret.lua"
+  local test_script="$PROJECT_DIR/utils/test-zapret.lua"
   
   if [ ! -f "$test_script" ]; then
     echo -e "${RED}Ошибка: тестовый скрипт не найден ($test_script)${RESET}"
@@ -1175,7 +1275,8 @@ run_zapret_tests() {
   echo "Это может занять несколько минут."
   echo
   
-  lua "$test_script"
+  # тестер берёт config и ipset из ZAPRET_DIR, по умолчанию ~/zapret
+  ZAPRET_DIR="$ZAPRET_DIR" lua "$test_script"
 }
 
 # Параллельный запуск может одновременно переписать ipset и конфиг
@@ -1193,6 +1294,7 @@ while true; do
   echo ":: СОСТОЯНИЕ"
   check_ipset
   check_game
+  check_youtube_ws
   show_current_strategy
   check_zapret_service
   echo
@@ -1211,11 +1313,12 @@ while true; do
   echo "8. Добавить домен в список"
   echo "9. Запустить тесты"
   echo "10. Заменить активные фейки"
+  echo "11. YouTube WS"
   echo
   echo "----------------------------------------"
   echo "0. Выход"
   echo
-  read -rp "Выберите опцию (0-10): " CHOICE || exit 0
+  read -rp "Выберите опцию (0-11): " CHOICE || exit 0
   case $CHOICE in
     1) toggle_game ;;
     2) ipset_menu ;;
@@ -1227,6 +1330,7 @@ while true; do
     8) add_domains_menu ;;
     9) run_zapret_tests ;;
     10) replace_active_fakes ;;
+    11) youtube_ws_menu ;;
     0) clear; exit 0 ;;
     *) echo -e "${RED}Неверный выбор.${RESET}" ;;
   esac

@@ -1,11 +1,14 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 📖 Использование и установка
+  - name: 📖 Установка и использование
     url: https://github.com/kartavkun/zapret-discord-youtube#readme
-    about: Быстрая установка, usernames, тестирование стратегий, поддержка NixOS, всё в README
-  - name: 💬 Оригинальный zapret (bol-van)
-    url: https://github.com/bol-van/zapret
-    about: Вопросы про низкоуровневую работу nfqws/tpws и механики обфускации лучше сначала задать сюда
-  - name: ❓ Вопросы и обсуждения
+    about: Установка одной командой, профили, списки, служба, NixOS
+  - name: 💬 Вопросы и обсуждения
     url: https://github.com/kartavkun/zapret-discord-youtube/discussions
-    about: Если это не баг и не предложение, например вопрос, помощь с выбором стратегии или обмен опытом, пишите сюда
+    about: Если это не баг и не предложение, а вопрос или обмен опытом
+  - name: 🧠 Оригинальный zapret2 (bol-van)
+    url: https://github.com/bol-van/zapret2/issues
+    about: Вопросы про низкоуровневую работу nfqws2, Lua-API и механики обфускации
+  - name: 🪟 Windows-версия (Flowseal)
+    url: https://github.com/Flowseal/zapret-discord-youtube/issues
+    about: Проблемы именно Windows-сборки, здесь Linux-порт

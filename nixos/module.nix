@@ -30,6 +30,7 @@ let
     inherit (cfg)
       configName
       gameFilter
+      youtubeWs
       listGeneral
       listExclude
       ipsetAll
@@ -84,8 +85,8 @@ let
     ])}:$PATH"
 
     cleanup() {
-      if [ -x "$runtime_zapret/init.d/sysv/zapret" ]; then
-        "$runtime_zapret/init.d/sysv/zapret" stop >/dev/null 2>&1 || true
+      if [ -x "$runtime_zapret/init.d/sysv/zapret2" ]; then
+        "$runtime_zapret/init.d/sysv/zapret2" stop >/dev/null 2>&1 || true
       fi
 
       if [ "$main_was_active" -eq 1 ]; then
@@ -115,7 +116,7 @@ let
     export ZAPRET_TEST_TARGETS_FILE="${../utils/targets.txt}"
     export ZAPRET_TEST_CONFIG="$runtime_zapret/config"
     export ZAPRET_TEST_IPSET_FILE="$runtime_zapret/hostlists/ipset-all.txt"
-    export ZAPRET_TEST_RESTART_CMD="$runtime_zapret/init.d/sysv/zapret restart"
+    export ZAPRET_TEST_RESTART_CMD="$runtime_zapret/init.d/sysv/zapret2 restart"
     export ZAPRET_TEST_RESTART_TIMEOUT="30"
     export ZAPRET_TEST_RESTART_LOG="$log_dir/restart.log"
 
@@ -138,7 +139,7 @@ in
     configName = lib.mkOption {
       type = lib.types.str;
       default = "general";
-      description = "Configuration name to use from configs directory";
+      description = "Configuration name to use from strategies directory";
     };
 
     gameFilter = lib.mkOption {
@@ -146,6 +147,13 @@ in
       default = null;
       description = "Game filter mode (null or 'null' = disabled, 'all' = TCP+UDP, 'tcp' = TCP only, 'udp' = UDP only)";
       example = "all";
+    };
+
+    youtubeWs = lib.mkOption {
+      type = lib.types.nullOr (lib.types.enum [ "ws-disorder" "ws-disorder2" "ws-fake" "disabled" ]);
+      default = null;
+      description = "YouTube WS mode (null = default ws-disorder, 'disabled' = off)";
+      example = "ws-disorder";
     };
 
     activeDiscordFake = lib.mkOption {
@@ -218,9 +226,9 @@ in
       description = "Full custom zapret config files to create in configs directory";
       example = {
         "my-custom-config" = ''
-          NFQWS_ENABLE=1
-          NFQWS_OPT="
-          --filter-tcp=443 --hostlist="/opt/zapret/hostlists/list-github.txt" --dpi-desync=multisplit --dpi-desync-split-pos=2
+          NFQWS2_ENABLE=1
+          NFQWS2_OPT="
+          --filter-tcp=443 --hostlist="$ZAPRET_BASE/hostlists/list-github.txt" --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5
           "
         '';
       };
@@ -229,9 +237,9 @@ in
     nfqwsAppend = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "NFQWS_OPT rules to append to the selected configName";
+      description = "NFQWS2_OPT rules to append to the selected configName";
       example = [
-        ''--filter-tcp=443 --hostlist="/opt/zapret/hostlists/list-github.txt" --dpi-desync=multisplit --dpi-desync-split-pos=2''
+        ''--filter-tcp=443 --hostlist="$ZAPRET_BASE/hostlists/list-github.txt" --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5''
       ];
     };
 
@@ -241,28 +249,28 @@ in
           options = {
             base = lib.mkOption {
               type = lib.types.str;
-              description = "Existing config name to copy before appending NFQWS rules";
+              description = "Existing config name to copy before appending nfqws2 rules";
               example = "general(ALT)";
             };
 
             nfqwsAppend = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [ ];
-              description = "NFQWS_OPT rules to append to the copied config";
+              description = "NFQWS2_OPT rules to append to the copied config";
               example = [
-                ''--filter-tcp=443 --hostlist="/opt/zapret/hostlists/list-github.txt" --dpi-desync=multisplit --dpi-desync-split-pos=2''
+                ''--filter-tcp=443 --hostlist="$ZAPRET_BASE/hostlists/list-github.txt" --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5''
               ];
             };
           };
         }
       );
       default = { };
-      description = "Configs derived from existing configs with extra NFQWS_OPT rules appended";
+      description = "Configs derived from existing configs with extra NFQWS2_OPT rules appended";
       example = {
         "general(ALT)-github" = {
           base = "general(ALT)";
           nfqwsAppend = [
-            ''--filter-tcp=443 --hostlist="/opt/zapret/hostlists/list-github.txt" --dpi-desync=multisplit --dpi-desync-split-pos=2''
+            ''--filter-tcp=443 --hostlist="$ZAPRET_BASE/hostlists/list-github.txt" --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5''
           ];
         };
       };
@@ -309,7 +317,7 @@ in
 
       preStart =
         let
-          zapretInit = "${zapretPackage}/opt/zapret/init.d/sysv/zapret";
+          zapretInit = "${zapretPackage}/opt/zapret/init.d/sysv/zapret2";
         in
         ''
           ${zapretInit} stop || true
@@ -325,9 +333,11 @@ in
 
       serviceConfig = {
         Type = "forking";
-        ExecStart = "${zapretPackage}/opt/zapret/init.d/sysv/zapret start";
-        ExecStop = "${zapretPackage}/opt/zapret/init.d/sysv/zapret stop";
-        ExecReload = "${zapretPackage}/opt/zapret/init.d/sysv/zapret restart";
+        # без PIDFile systemd теряет nfqws2 и не видит падение
+        PIDFile = "/run/nfqws2_1.pid";
+        ExecStart = "${zapretPackage}/opt/zapret/init.d/sysv/zapret2 start";
+        ExecStop = "${zapretPackage}/opt/zapret/init.d/sysv/zapret2 stop";
+        ExecReload = "${zapretPackage}/opt/zapret/init.d/sysv/zapret2 restart";
         Restart = "on-failure";
         RestartSec = "5s";
         TimeoutSec = 30;

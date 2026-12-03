@@ -1,0 +1,5 @@
+# в релизный архив не кладём служебные файлы репы
+.github/ export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
+utils/ci-check.sh export-ignore

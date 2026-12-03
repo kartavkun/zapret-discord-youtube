@@ -23,6 +23,7 @@
 
   configName ? "general",
   gameFilter ? null,
+  youtubeWs ? null,
   listGeneral ? [ ],
   listExclude ? [ ],
   ipsetAll ? [ ],
@@ -56,6 +57,13 @@ let
   tls_steam_chat = toString (zapret-flowseal + "/bin/tls_clienthello_steam_chat_com.bin");
   tls_steamstatic = toString (zapret-flowseal + "/bin/tls_clienthello_steamstatic_com.bin");
   tls_teamspeak = toString (zapret-flowseal + "/bin/tls_clienthello_teamspeak_com.bin");
+  stun = toString (zapret-flowseal + "/bin/stun.bin");
+  quic_google = toString (zapret-flowseal + "/bin/quic_initial_www_google_com.bin");
+  quic_google2 = toString (zapret-flowseal + "/bin/quic_initial_www_google_com_2.bin");
+  quic_google3 = toString (zapret-flowseal + "/bin/quic_initial_www_google_com_3.bin");
+  tls_google = toString (zapret-flowseal + "/bin/tls_clienthello_www_google_com.bin");
+  tls_google2 = toString (zapret-flowseal + "/bin/tls_clienthello_www_google_com_2.bin");
+  tls_google3 = toString (zapret-flowseal + "/bin/tls_clienthello_www_google_com_3.bin");
   selectedNfqwsAppendFile = writeText "zapret-nfqws-append-selected" (
     lib.concatStringsSep "\n" nfqwsAppend + "\n"
   );
@@ -139,12 +147,18 @@ in
 
 stdenv.mkDerivation rec {
   pname = "zapret-discord-youtube";
-  version = "72.13";
+  version = "1.0.8";
 
   src = fetchurl {
-    url = "https://github.com/bol-van/zapret/releases/download/v${version}/zapret-v${version}.tar.gz";
-    hash = "sha256-JcdObF9Ilj+iRMKVXnZpSgfDlEckWgRX4u/cdLMxfmg=";
+    url = "https://github.com/bol-van/zapret2/releases/download/v${version}/zapret2-v${version}.tar.gz";
+    hash = "sha256-+9LDmUHupDbc5d9KtR/RkWPzHWtrSRMRlUAMxVL+d/8=";
   };
+
+  # бинарники в релизе разложены по архитектурам
+  zapretArch =
+    if stdenv.hostPlatform.isAarch64 then "linux-arm64"
+    else if stdenv.hostPlatform.isx86_64 then "linux-x86_64"
+    else throw "zapret2: unsupported architecture";
 
   configsSrc = ./..;
 
@@ -192,6 +206,13 @@ stdenv.mkDerivation rec {
     cp ${tls_steam_chat} $sourceRoot/files/fake/tls_clienthello_steam_chat_com.bin
     cp ${tls_steamstatic} $sourceRoot/files/fake/tls_clienthello_steamstatic_com.bin
     cp ${tls_teamspeak} $sourceRoot/files/fake/tls_clienthello_teamspeak_com.bin
+    cp ${stun} $sourceRoot/files/fake/stun.bin
+    cp ${quic_google} $sourceRoot/files/fake/quic_initial_www_google_com.bin
+    cp ${quic_google2} $sourceRoot/files/fake/quic_initial_www_google_com_2.bin
+    cp ${quic_google3} $sourceRoot/files/fake/quic_initial_www_google_com_3.bin
+    cp ${tls_google} $sourceRoot/files/fake/tls_clienthello_www_google_com.bin
+    cp ${tls_google2} $sourceRoot/files/fake/tls_clienthello_www_google_com_2.bin
+    cp ${tls_google3} $sourceRoot/files/fake/tls_clienthello_www_google_com_3.bin
     # Подмена активных фейков (аналог пункта "Заменить активные фейки" в utils-zapret)
     ${lib.optionalString (activeDiscordFake != null) ''
       cp -f ${activeDiscordFake} $sourceRoot/files/fake/ACTIVE_DISCORD_UDP.bin
@@ -206,6 +227,10 @@ stdenv.mkDerivation rec {
 
     mkdir -p $out/opt/zapret $out/bin
     cp -r * $out/opt/zapret/
+
+    # lua профилей: quic_upgrade и wssize_compensate, в релизе zapret2 их нет
+    cp ${configsSrc}/lua/quic-upgrade.lua $out/opt/zapret/lua/
+    cp ${configsSrc}/lua/wssize-compensate.lua $out/opt/zapret/lua/
 
     echo "Копирование hostlists..."
     mkdir -p $out/opt/zapret/hostlists
@@ -250,15 +275,22 @@ stdenv.mkDerivation rec {
 
     echo "Копирование конфигураций..."
     mkdir -p $out/opt/zapret/configs
-    # configs/* содержат только NFQWS_OPT, вставляем его в config.base на место заглушки
+    # strategies/* содержат только NFQWS2_OPT, вставляем его в config.base на место заглушки
     # old configs помечены "# [old]" и уже полные, копируем как есть
-    ( cd ${configsSrc}/configs
+    ( cd ${configsSrc}/strategies
       find . -type f ! -name 'config.base' | while IFS= read -r config_rel; do
         mkdir -p "$out/opt/zapret/configs/$(dirname "$config_rel")"
         if ${coreutils}/bin/head -1 "$config_rel" | ${gnugrep}/bin/grep -q '^# \[old\]'; then
           cp "$config_rel" "$out/opt/zapret/configs/$config_rel"
         else
-          ${gnused}/bin/sed -e "/^#NFQWS_OPT=/r $config_rel" -e "/^#NFQWS_OPT=/d" ${configsSrc}/configs/config.base > "$out/opt/zapret/configs/$config_rel"
+          body="$out/opt/zapret/.config.body"
+          config_name="''${config_rel#./}"
+          ${coreutils}/bin/tail -n +2 "$config_rel" > "$body"
+          {
+            printf '# %s\n\n' "$config_name"
+            ${gnused}/bin/sed -e "/^#NFQWS2_OPT=/r $body" -e "/^#NFQWS2_OPT=/d" ${configsSrc}/strategies/config.base
+          } > "$out/opt/zapret/configs/$config_rel"
+          rm -f "$body"
         fi
       done
     )
@@ -272,8 +304,8 @@ stdenv.mkDerivation rec {
         return 0
       fi
 
-      if ! ${gnugrep}/bin/grep -q '^NFQWS_OPT="$' "$target"; then
-        echo "Ошибка: NFQWS_OPT блок не найден в $target"
+      if ! ${gnugrep}/bin/grep -q '^NFQWS2_OPT="$' "$target"; then
+        echo "Ошибка: NFQWS2_OPT блок не найден в $target"
         exit 1
       fi
 
@@ -321,7 +353,7 @@ stdenv.mkDerivation rec {
           }
 
           print
-          if ($0 == "NFQWS_OPT=\"") {
+          if ($0 == "NFQWS2_OPT=\"") {
             in_nfqws = 1
           }
         }
@@ -390,7 +422,7 @@ stdenv.mkDerivation rec {
       util="''${utility_pair%%:*}"
       path="''${utility_pair##*:}"
       
-      find $out/opt/zapret -type f \( -name "*.sh" -o -name "zapret" -o -name "functions" \) \
+      find $out/opt/zapret -type f \( -name "*.sh" -o -name "zapret2" -o -name "functions" \) \
         -exec ${gnused}/bin/sed -i \
           -e "s|^$util |$path |g" \
           -e "s|[[:space:]]$util[[:space:]]| $path |g" \
@@ -401,7 +433,7 @@ stdenv.mkDerivation rec {
     done
 
     find $out/opt/zapret -type f -exec ${gnused}/bin/sed -i \
-      -e 's|/opt/zapret|'"$out"'/opt/zapret|g' \
+      -e 's|/opt/zapret2|'"$out"'/opt/zapret|g' \
       {} \;
 
     if [ -f "$out/opt/zapret/common/def.sh" ]; then
@@ -429,7 +461,7 @@ stdenv.mkDerivation rec {
         -e 's|USEROPT="--user=\$WS_USER"|USEROPT=""|g' \
         -e 's|USEROPT="--uid \$WS_USER:\$WS_USER"|USEROPT=""|g' \
         -e 's|TPWS_OPT_BASE="\$USEROPT"|TPWS_OPT_BASE=""|g' \
-        -e 's|NFQWS_OPT_BASE="\$USEROPT |NFQWS_OPT_BASE="|g' \
+        -e 's|NFQWS2_OPT_BASE="\$USEROPT |NFQWS2_OPT_BASE="|g' \
         "$out/opt/zapret/init.d/sysv/functions"
     fi
 
@@ -454,7 +486,13 @@ stdenv.mkDerivation rec {
       echo "${gameFilter}" > $out/opt/zapret/hostlists/.game_filter.enabled
     ''}
 
-    makeWrapper "$out/opt/zapret/binaries/linux-x86_64/nfqws" "$out/bin/nfqws" \
+    ${lib.optionalString (youtubeWs != null) ''
+      echo "Установка YouTube WS: ${youtubeWs}"
+      mkdir -p $out/opt/zapret/hostlists
+      echo "mode=${youtubeWs}" > $out/opt/zapret/hostlists/.youtube_ws.enabled
+    ''}
+
+    makeWrapper "$out/opt/zapret/binaries/${zapretArch}/nfqws2" "$out/bin/nfqws2" \
       --prefix PATH : "${
         lib.makeBinPath [
           iptables
@@ -464,26 +502,15 @@ stdenv.mkDerivation rec {
         ]
       }"
 
-    makeWrapper "$out/opt/zapret/binaries/linux-x86_64/tpws" "$out/bin/tpws" \
-      --prefix PATH : "${
-        lib.makeBinPath [
-          iptables
-          ipset
-          coreutils
-          procps
-        ]
-      }"
-
-    makeWrapper "$out/opt/zapret/init.d/sysv/zapret" "$out/bin/zapret-service" \
+    makeWrapper "$out/opt/zapret/init.d/sysv/zapret2" "$out/bin/zapret-service" \
       --prefix PATH : "${lib.makeBinPath buildInputs}"
 
-    ln -sf "$out/opt/zapret/binaries/linux-x86_64/nfqws" "$out/opt/zapret/nfq/nfqws"
-    ln -sf "$out/opt/zapret/binaries/linux-x86_64/tpws" "$out/opt/zapret/tpws/tpws"
+    ln -sf "$out/opt/zapret/binaries/${zapretArch}/nfqws2" "$out/opt/zapret/nfq2/nfqws2"
 
     find "$out/opt/zapret" -name "*.sh" -exec chmod +x {} \;
-    chmod +x "$out/opt/zapret/init.d/sysv/zapret"
+    chmod +x "$out/opt/zapret/init.d/sysv/zapret2"
     chmod +x "$out/opt/zapret/init.d/sysv/functions"
-    chmod +x "$out/opt/zapret/binaries/linux-x86_64/"*
+    chmod +x "$out/opt/zapret/binaries/${zapretArch}/"*
 
     runHook postInstall
   '';
@@ -492,7 +519,7 @@ stdenv.mkDerivation rec {
 
   meta = with lib; {
     description = "DPI bypass tool with Discord and YouTube configurations";
-    homepage = "https://github.com/bol-van/zapret";
+    homepage = "https://github.com/bol-van/zapret2";
     license = licenses.mit;
     maintainers = [ ];
     platforms = platforms.linux;

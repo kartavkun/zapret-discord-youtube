@@ -1,50 +1,234 @@
-# 🚀 Zapret - Обход блокировок Discord и YouTube
+# 🚀 zapret2 - Обход блокировок Discord и YouTube
 
 > Зеркало: https://codeberg.org/Lintech/zapret-discord-youtube
 
 > [!NOTE]
-> **Внимание**: Этот репозиторий - **некоммерческая** *User-Friendly* сборка [оригинального проекта zapret](https://github.com/bol-van/zapret).
+> **Внимание**: Этот репозиторий - **некоммерческая** *User-Friendly* сборка [оригинального проекта zapret2](https://github.com/bol-van/zapret2).
 >
-> 🔒 **Безопасность**: Используются оригинальные бинарники с проверяемыми хэшами. Так как zapret - open-source, вы всегда можете самостоятельно собрать бинарники из исходного кода.
+> 🔒 **Безопасность**: используются оригинальные бинарники с проверяемыми хэшами. zapret2 - open-source, бинарники можно собрать самому.
 >
-> ⭐ **Поддержка проекта**: Буду очень рад [поставленной звездочке](https://github.com/kartavkun/zapret-discord-youtube/stargazers) в правом верхнем углу! 🙂
+> ⭐ **Поддержка проекта**: рад [звездочке](https://github.com/kartavkun/zapret-discord-youtube/stargazers) в правом верхнем углу.
 
 ## 📄 Лицензия
 
-Этот проект распространяется на условиях лицензии MIT.
-Полный текст лицензии можно найти в файле [LICENSE](./LICENSE.txt).
+Проект распространяется по MIT. Полный текст в [LICENSE](./LICENSE.txt).
 
-## ⚡ Быстрая установка
+## ⚡ Установка
 
-### 🐧 Для пользователей Linux
+Нужен Linux с `sudo` (или `doas`/`run0`) и любая система инициализации: systemd, OpenRC, runit, s6, dinit, sysvinit. `iptables`/`ipset` или `nftables` ставит установщик.
 
-**Автоматическая установка одной командой:**
+### Вариант 1: одной командой
 
 ```bash
-bash <(curl -s https://raw.githubusercontent.com/kartavkun/zapret-discord-youtube/main/setup.sh)
+bash <(wget -qO- https://raw.githubusercontent.com/kartavkun/zapret-discord-youtube/main/install.sh)
 ```
 
-> [!TIP]
-> Если команда выше не работает, попробуйте альтернативный вариант:
-> ```bash
-> bash <(curl -s https://raw.githubusercontent.com/kartavkun/zapret-discord-youtube/main/setup.sh | psub)
-> ```
+Если wget нет:
 
-**Что делает скрипт установки:**
-- ✅ Автоматически определяет ваш дистрибутив Linux
-- 📦 Устанавливает необходимые зависимости (wget, git)
-- ⬇️ Скачивает последнюю версию zapret с официального репозитория
-- 🛠️ Настраивает систему для работы zapret
-- 🎯 Предлагает интерактивный выбор конфигурации
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/kartavkun/zapret-discord-youtube/main/install.sh)
+```
 
-> [!NOTE] 
-> Если во время установки вы согласились добавить алиасы (чтобы работал zapret-utils или zapret-config) они станут доступны только в **новых** сессиях терминала. Чтобы использовать уже в открытом терминале, выполните:
->
->```bash
->source ~/.bashrc # или ~/.zshrc и т.д
->```
+### Вариант 2: релизный архив
+
+Стабильная версия без `git clone`, удобно для SteamDeck и систем с read-only rootfs. Скачайте `zapret-discord-youtube-*.tar.gz` из [релизов](https://github.com/kartavkun/zapret-discord-youtube/releases), распакуйте и запустите:
+
+```bash
+cd ~/Downloads
+tar xzf zapret-discord-youtube-*.tar.gz
+cd zapret-discord-youtube-*/
+./install.sh
+```
+
+Распаковывать можно куда угодно: установщик разложит скрипты в `~/zapret`, туда же поставит движок. `git` не нужен, скачаются только движок и фейки. После установки папку с архивом можно удалить - обновления качаются через `utils-zapret.sh`.
+
+### Что делает установщик
+
+1. Проверяет `wget`/`curl` и `git` (git только для клона репы), при необходимости ставит их через ваш пакетный менеджер.
+2. Берёт репу из папки запуска или клонирует её во временную.
+3. Раскладывает `install.sh`, `utils-zapret.sh`, `strategies/`, `utils/` в `~/zapret`.
+4. Качает последний релиз zapret2 в `~/zapret/zapret2` и ставит бинарник под вашу архитектуру.
+5. Докачивает фейки и копирует списки в `~/zapret/hostlists`, пишет `~/zapret/.wsuser`.
+6. Ставит `iptables`/`ipset` или `nftables` по выбранному firewall, предлагает профиль и поднимает службу.
+
+Всё живёт в одной папке:
+
+```
+~/zapret/
+├── install.sh          # меню профилей
+├── utils-zapret.sh     # управление
+├── strategies/         # профили
+├── utils/              # тестер
+├── module/             # юнит службы
+├── config              # выбранный профиль, создаётся при установке
+├── hostlists/          # списки, правятся без root
+├── .wsuser             # владелец установки
+└── zapret2/            # движок: nfq2, lua, files, init.d
+```
+
+Движок в подпапке, чтобы не мешаться с конфигом и списками. Внутри `zapret2/` файлы `config`, `hostlists` и `.wsuser` - симлинки на данные из корня: движок видит их рядом с собой, а вы правите в одном месте.
+
+Переустановка движка не трогает профили и списки, обновление скриптов не требует заново качать движок. Root просит только `sudo` на установку службы и пакетов.
+
+Повторный запуск не качает движок и фейки заново, это просто смена профиля.
+
+### SteamDeck
+
+- всё ставится в `/home/deck`, rootfs не трогаем
+- из архива `git` не нужен, хватит `wget` или `curl`, плюс `iptables` и `ipset`
+- если их нет, установщик попробует `pacman`, а на SteamOS это упадёт из-за read-only. Тогда один раз:
+  ```bash
+  sudo steamos-readonly disable
+  sudo pacman -S wget iptables ipset
+  sudo steamos-readonly enable
+  ```
+- дальше обычный запуск, служба поднимется через systemd
+
+## 🎮 Использование
+
+Запуск меню выбора профиля:
+
+```bash
+~/zapret/install.sh
+```
+
+Или через alias, если согласились при установке:
+
+```bash
+zapret-config
+```
+
+Если отказались, установщик запомнит это в `~/zapret/.no-alias`; удалите файл, чтобы он спросил снова.
+
+**Профили:**
+
+- `general` - базовая
+- `general (ALT)` до `general (ALT14)` - альтернативы
+- `general (FAKE TLS AUTO)` и варианты - TLS-фейк генерируется на лету
+- `general (SIMPLE FAKE)` - проще и легче, неплохо для МГТС
+
+YouTube WS - не отдельный профиль, а режим поверх любого выбранного: отдельный профиль с wssize для googlevideo. Включён по умолчанию, переключается в меню.
+
+Каждый файл в `strategies/` содержит только блок `NFQWS2_OPT`, остальное в `strategies/config.base`. `install.sh` подставляет стратегию на место заглушки `#NFQWS2_OPT=`. Вручную то же самое:
+
+```bash
+cd ~/zapret
+sed -e "/^#NFQWS2_OPT=/r strategies/general" -e "/^#NFQWS2_OPT=/d" strategies/config.base > config
+```
+
+Имя профиля в первой строке дописывает только `install.sh`, по нему меню понимает, что сейчас включено.
+
+После выбора профиля служба перезапускается сама. `install_easy.sh` не используется, конфиг пишется прямо в `~/zapret/config`.
+
+При смене профиля меняется только блок `NFQWS2_OPT`, остальные настройки в `config` остаются как были. После выбора профиля установщик спрашивает firewall (`iptables`/`nftables`), IPv6, flow offload и интерфейсы LAN/WAN, как это делал `install_easy.sh` в zapret1. Пустой интерфейс (`NONE`/`ANY`) значит «движок ищет сам»; при `nftables` с flow offload LAN обязателен. Перед записью конфиг проверяется через `nfqws2 --dry-run`, при ошибке возвращается предыдущий.
+
+## 🗒️ Списки адресов
+
+Добавлять домены и IP можно в:
+
+- **`~/zapret/hostlists/list-general-user.txt`** - домены, поддомены учитываются
+- **`~/zapret/hostlists/list-exclude-user.txt`** - исключения по домену
+- **`~/zapret/hostlists/ipset-exclude-user.txt`** - исключения по IP и подсетям
+
+Или через меню `utils-zapret.sh`, пункт добавления домена. Можно кидать домен, URL или поддомен, из URL вытащится хост.
+
+## 🎛️ Управление
+
+```bash
+~/zapret/utils-zapret.sh
+```
+
+| Пункт | Что делает |
+|---|---|
+| Game Filter | игровые порты: выкл, TCP, UDP, TCP+UDP |
+| YouTube WS | wssize для googlevideo: выкл, disorder, disorder2, fake |
+| IPSet Filter | режимы `loaded`, `none`, `any` |
+| Служба | статус, старт, стоп, автозапуск |
+| Обновить IPSet | тянет свежий список IP |
+| Обновить hosts | правит hosts для Discord |
+| Обновить файлы проекта | обновляет скрипты и профили, не трогая конфиг и списки |
+| Откатить обновление | возвращает прошлую версию файлов проекта |
+| Добавить домен | пишет в пользовательские списки |
+| Тесты | прогон профилей по списку целей |
+| Заменить фейки | подменяет активные Discord/Game UDP фейки |
+
+**Режимы IPSet:**
+
+- `loaded` - полный список, обычный режим
+- `none` - только тестовый IP, минимум нагрузки
+- `any` - пусто, обход выключен
+
+**Game Filter:**
+
+- выключен - игровые порты не трогаем
+- TCP+UDP, только TCP, только UDP - порты 1024-65535
+
+**YouTube WS:**
+
+Режим лежит в `~/zapret/hostlists/.youtube_ws.enabled`, строка `mode=...`. Отдельного файла стратегии больше нет: профиль `GooglevideoWS` подставляется в любой выбранный.
+
+- `ws-disorder` - по умолчанию, `multidisorder:pos=1,midsld-1`
+- `ws-disorder2` - другой набор точек разреза
+- `ws-fake` - плюс `fake` из четырёх нулевых байт
+- `disabled` - выключить
+
+Нужен, когда видео тянется с забаненного GGC. Окно 1:1 заставляет сервер отдавать ответ мелкими кусками, и фильтр не видит `16 03 03` целиком. Цена - скорость на таком узле: вплоть до 144p, пока не переключится на живой кеш.
+
+## 🧪 Тесты
+
+`utils-zapret.sh`, пункт 9. Нужен `lua` **5.2 или новее**: `test-zapret.lua` использует `goto`, на 5.1 не запустится.
+
+Тестер проверяет доступность целей по HTTP, TLS 1.2 и TLS 1.3, результат кладёт в `~/zapret/utils/log/`. Во время теста служба перезапускается на каждом профиле, так что пару минут интернет будет прыгать.
+
+## 🛠️ Служба
+
+```bash
+# systemd
+sudo systemctl status zapret
+sudo systemctl restart zapret
+journalctl -u zapret -n 50 --no-pager
+
+# OpenRC
+sudo rc-service zapret restart
+
+# runit
+sudo sv restart zapret
+
+# dinit
+sudo dinitctl restart zapret
+
+# s6
+sudo s6-rc -d change zapret && sudo s6-rc -u change zapret
+```
+
+**Удалить:**
+
+```bash
+sudo systemctl disable --now zapret
+sudo rm -f /etc/systemd/system/zapret.service
+sudo systemctl daemon-reload
+rm -rf ~/zapret
+```
+
+Для OpenRC/runit/s6/dinit/sysvinit уберите `/etc/init.d/zapret`, `/etc/sv/zapret`, `/etc/s6/adminsv/zapret` или `/etc/dinit.d/zapret*` вместо юнита.
+
+> [!WARNING]
+> Переход с zapret1: служба тоже называется `zapret`, а старый демон - `nfqws`. Перед установкой остановите старое: `sudo systemctl disable --now zapret`. Установщик тоже гасит службу перед заменой юнита, но старые правила лучше убрать руками. `/opt/zapret` после переезда можно удалить.
+
+## 🔄 Обновление
+
+- **движок**: переименуйте `~/zapret/zapret2` в `~/zapret/zapret2.old` и запустите `install.sh`; конфиг и списки не тронутся, старую папку можно удалить
+- **скрипты и профили**: `utils-zapret.sh`, пункт 6
+- **откат**: `utils-zapret.sh`, пункт 7
+
+## 📦 Релизы
+
+Тег `v*` собирает архив и создаёт релиз через GitHub Actions. Ручной запуск workflow собирает архив без релиза. В архиве только файлы репы, движок и фейки качает установщик.
 
 ## ❄️ Для пользователей NixOS
+
+> [!WARNING]
+> Модуль и flake переехали на zapret2 (`nfqws2`). `nix build` проверен в контейнере, живой `nixos-rebuild switch` ещё не гоняли. Если сборка падает - пришлите вывод в issue.
 
 > [!IMPORTANT]
 > Каждая конфигурация NixOS уникальна, поэтому пример ниже нужно адаптировать под вашу систему. Используйте его только как ориентир.
@@ -63,8 +247,10 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
   description = "NixOS configuration with zapret-discord-youtube";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11"; # Укажите свою версию NixOS, но не ниже 25.11.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11"; # Укажите свою ветку NixOS. 25.11 уже EOL, лучше 26.05 и новее.
     zapret-discord-youtube.url = "github:kartavkun/zapret-discord-youtube";
+    # пакет и модуль должны собираться на вашем nixpkgs, а не тянуть второй
+    zapret-discord-youtube.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs = { self, nixpkgs, zapret-discord-youtube }: {
@@ -77,10 +263,13 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
         {
           services.zapret-discord-youtube = {
             enable = true;
-            configName = "general(ALT)";  # Или любой конфиг из папки configs (general, general(ALT), general (SIMPLE FAKE) и т.д.)
+            configName = "general (ALT)";  # Или любой конфиг из папки strategies (general, general (ALT), general (SIMPLE FAKE) и т.д.)
 
             # Game Filter: "null" (отключен), "all" (TCP+UDP), "tcp" (только TCP), "udp" (только UDP)
             gameFilter = "null";  # или "all", "tcp", "udp"
+
+            # YouTube WS: null (по умолчанию ws-disorder), "ws-disorder", "ws-disorder2", "ws-fake", "disabled"
+            youtubeWs = null;
 
             # Подмена активных фейков (аналог пункта "Заменить активные фейки" в utils-zapret).
             # Режим 1: ИМЯ .bin из репозитория Flowseal, файлы качаются сами
@@ -123,14 +312,14 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
             # ];
             #
             # nfqwsAppend = [
-            #   ''--filter-tcp=443 --hostlist="/opt/zapret/hostlists/list-github.txt" --dpi-desync=multisplit --dpi-desync-split-pos=2''
+            #   ''--filter-tcp=443 --hostlist="$ZAPRET_BASE/hostlists/list-github.txt" --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5''
             # ];
             #
             # Для полностью ручного конфига можно создать отдельный файл:
             # extraConfigs."my-custom-config" = ''
-            #   NFQWS_ENABLE=1
-            #   NFQWS_OPT="
-            #   --filter-tcp=443 --hostlist="/opt/zapret/hostlists/list-github.txt" --dpi-desync=multisplit --dpi-desync-split-pos=2
+            #   NFQWS2_ENABLE=1
+            #   NFQWS2_OPT="
+            #   --filter-tcp=443 --hostlist="$ZAPRET_BASE/hostlists/list-github.txt" --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5
             #   "
             # '';
           };
@@ -166,218 +355,78 @@ sudo zapret-test-strategies
 zapret-discord-youtube.nixosModules.default
 ```
 
-## 🎮 Использование
 
-### 🔧 Выбор конфигурации
+## ✅ Поддержка дистрибутивов
 
-После установки запустите меню выбора конфигурации:
+Порт собирается на zapret2, все профили прогнаны через `nfqws2 --dry-run`, первый живой запуск прошёл на CachyOS (профиль `general (EXP)`, служба поднялась, списки читаются). Остальные строки ждут проверки - подтвердите на своей системе и поменяйте на галочку, это самый полезный вклад в проект.
 
-```bash
-$HOME/zapret-configs/install.sh
-```
+| Дистрибутив | Инициализация | Статус |
+|---|---|---|
+| ![Arch Linux](https://img.shields.io/badge/Arch_Linux-1793D1?logo=arch-linux&logoColor=white) | systemd | ✅ проверено |
+| ![CachyOS](https://img.shields.io/badge/CachyOS-00AEEF?logo=linux&logoColor=white) | systemd | ✅ проверено |
+| ![Artix Linux](https://img.shields.io/badge/Artix_Linux-10A0CC?logo=artix-linux&logoColor=white) | OpenRC / runit / s6 / dinit | 🧪 ждёт проверки |
+| ![Void Linux](https://img.shields.io/badge/Void_Linux-478061?logo=void-linux&logoColor=white) | runit | 🧪 ждёт проверки |
+| ![Slackware](https://img.shields.io/badge/Slackware-4B0062?logo=slackware&logoColor=white) | sysvinit | 🧪 ждёт проверки |
+| ![Alpine Linux](https://img.shields.io/badge/Alpine_Linux-0D597F?logo=alpine-linux&logoColor=white) | OpenRC | 🧪 ждёт проверки |
+| ![Gentoo](https://img.shields.io/badge/Gentoo-54487A?logo=gentoo&logoColor=white) | OpenRC | 🧪 ждёт проверки |
+| ![Solus](https://img.shields.io/badge/Solus-5294E2?logo=solus&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![ALT Linux](https://img.shields.io/badge/ALT_Linux-0066CC?logo=linux&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![Ximper Linux](https://img.shields.io/badge/Ximper_Linux-FF6600?logo=linux&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![AntiX Linux](https://img.shields.io/badge/AntiX_Linux-0078D7?logo=debian&logoColor=white) | sysvinit / runit | 🧪 ждёт проверки |
+| ![Ubuntu](https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![Kubuntu](https://img.shields.io/badge/Kubuntu-0079C1?logo=kubuntu&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![Pop!_OS](https://img.shields.io/badge/Pop!_OS-48B9C7?logo=popos&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![Fedora](https://img.shields.io/badge/Fedora-blue?logo=Fedora&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![Fedora Silverblue](https://img.shields.io/badge/Fedora_Silverblue-51A2DA?logo=Fedora&logoColor=white) | systemd, immutable | 🧪 ждёт проверки |
+| ![Secureblue](https://img.shields.io/badge/Secureblue-4B0082?logo=Fedora&logoColor=white) | systemd, immutable, SELinux | 🧪 ждёт проверки |
+| ![Bazzite](https://img.shields.io/badge/Bazzite-8A2BE2) | systemd, immutable | 🧪 ждёт проверки |
+| ![SteamOS](https://img.shields.io/badge/SteamOS-1A9FFF?logo=steam&logoColor=white) | systemd, immutable | 🧪 ждёт проверки |
+| ![openSUSE](https://img.shields.io/badge/openSUSE-73BA25?logo=opensuse&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![NixOS](https://img.shields.io/badge/NixOS-5277C3?logo=nixos&logoColor=white) | flake | 🧪 ждёт проверки |
+| ![Chimera Linux](https://img.shields.io/badge/Chimera_Linux-EF2D5E?logo=linux&logoColor=white) | dinit | 🧪 ждёт проверки |
 
-Или если вы устанавливали alias:
-```bash
-zapret-config
-```
-
-**Доступные конфигурации:**
-- `general` - базовая конфигурация
-- `general(ALT)` до `general(ALT11)` - альтернативные варианты
-- `general (FAKE_TLS_AUTO)` и варианты - с автогенерацией TLS
-- `general (SIMPLE FAKE)` - оптимизировано для МГТС
-
-Каждый файл в `configs/` содержит только блок `NFQWS_OPT`, остальные параметры общие и лежат в `configs/config.base`. `install.sh` подставляет стратегию в базу на место заглушки `#NFQWS_OPT=`, вручную то же самое:
-
-```bash
-sed -e "/^#NFQWS_OPT=/r configs/general(ALT)" -e "/^#NFQWS_OPT=/d" configs/config.base > /opt/zapret/config
-```
-
-Имя стратегии в первой строке дописывает только `install.sh`, оно нужно для меню `utils-zapret.sh`.
-
-> [!IMPORTANT]
-> После выбора конфигурации скрипт запустит `install_easy.sh`, который будет запрашивать подтверждение - **просто нажимайте ENTER для принятия значений по умолчанию.**
-
-> [!TIP]
-> В некоторых экзотических дистрибутивах может быть такое сообщение:
->
-> ```bash
-> * checking readonly system
-> !!! READONLY SYSTEM DETECTED !!!
-> !!! WILL NOT BE ABLE TO CONFIGURE STARTUP !!!
-> !!! MANUAL STARTUP CONFIGURATION IS REQUIRED !!!
-> do you want to continue (default: N) (Y/N)?
-> ```
-> Выбирайте **Y** чтобы установить zapret
-
-## 🗒️ Добавление адресов прочих ресурсов
-
-Список адресов для обхода можно расширить, добавляя их в:
-- **`hostlists/list-general-user.txt`** - для доменов (поддомены автоматически учитываются)
-- **`hostlists/list-exclude-user.txt`** - для исключения доменов (если IP сети указан в `ipset-all.txt`, но конкретный домен не надо фильтровать)
-- **`hostlists/ipset-exclude-user.txt`** - для исключения IP адресов и подсетей
-
-**Быстрое добавление доменов через меню:**
-
-Используйте встроенное меню для добавления доменов:
-
-```bash
-$HOME/zapret-configs/utils-zapret.sh
-```
-
-Выберите пункт **"5. Добавить домен в список"** и следуйте подсказкам. Вы можете добавлять:
-- Отдельные домены: `example.com`
-- URL: `https://github.com/user/repo` (будет извлечён `github.com`)
-- Поддомены: `sub.example.com`
-
-
-## 🎛️ Управление и тестирование
-
-### 🔄 Управление режимами
-
-Для удобного переключения режимов ipset, GameFilter и управления конфигурациями используйте:
-
-```bash
-$HOME/zapret-configs/utils-zapret.sh
-```
-
-Или если вы установили alias:
-
-```bash
-zapret-utils
-```
-
-**Доступные функции:**
-
-| Функция | Описание |
-|---------|---------|
-| **IPSet режимы** | Переключение между режимами фильтрации (any, none, loaded) |
-| **GameFilter** | Включение/отключение обработки игровых портов с выбором режима (TCP, UDP, TCP+UDP) |
-| **Обновление IPSet** | Загрузка актуального списка IP адресов из репозитория |
-| **Обновление hosts** | Загрузка актуального файла hosts для корректной работы Discord |
-| **Добавление доменов** | Быстрое добавление новых доменов в list-general-user.txt или list-exclude-user.txt |
-| **Тестирование конфигов** | Проверка работоспособности конфигураций |
-
-**Режимы IPSet:**
-- `loaded` - использует полный список доменов и IP (рекомендуется)
-- `none` - обходит только тестовый IP (минимальная нагрузка, для отладки)
-- `any` - пустой список (zapret отключен)
-
-**GameFilter:**
-- `Отключен` - игровые порты не обрабатываются (только порт 12)
-- `TCP и UDP` - обрабатывает игровые порты 1024-65535 для обоих протоколов
-- `Только TCP` - обрабатывает игровые порты 1024-65535 только для TCP
-- `Только UDP` - обрабатывает игровые порты 1024-65535 только для UDP
-
-### 🧪 Тестирование конфигураций
-
-Для проверки работоспособности конфигураций используйте меню управления:
-
-```bash
-$HOME/zapret-configs/utils-zapret.sh
-```
-
-Для работы тестов нужен установленный [lua](https://www.lua.org/). Выберите пункт **"9. Запустить тесты"** и следуйте подсказкам.
-
-**Тестер проверяет:**
-- Доступность целевых сайтов (HTTP, TLS 1.2, TLS 1.3)
-- Обход DPI блокировок на различных провайдерах
-- Результаты сохраняются в `$HOME/zapret-configs/utils/log/`
-
-### 🔄 Обновление репозитория
-
-```bash
-$HOME/zapret-configs/utils-zapret.sh
-```
-
-Выберите пункт **"6. Обновить файлы проекта"**. Обновление меняет только файлы в `$HOME/zapret-configs`.
-
-> [!WARNING]
-> Если текущая конфигурация работает идеально, обновляйтесь только если текущая конфигурация перестала работать или вы хотите попробовать новые конфигурации.
-
-**Откат на предыдущую версию:**
-Запустите `utils-zapret.sh` и выберите пункт **"7. Откатить последнее обновление"**.
-
-## 🛠️ Управление службой
-
-**Если хотите удалить zapret:**
-```bash
-sudo /opt/zapret/uninstall_easy.sh
-```
-
-## 💡 Расширение функциональности
-
-Хотите добавить обход для других сайтов? Ознакомьтесь с [личным руководством от kartavkun](https://github.com/kartavkun/zapret-discord-youtube/discussions/2#discussion-7902158). Конструктивная критика и предложения приветствуются!
-
-## ✅ Протестировано на
-
-| Дистрибутив                                                                                           | Статус                | Примечания         |
-|-------------------------------------------------------------------------------------------------------|-----------------------|--------------------|
-| ![Arch Linux](https://img.shields.io/badge/Arch_Linux-1793D1?logo=arch-linux&logoColor=white)         | ✅ Полностью          | "I use Arch btw"   |
-| ![Artix Linux](https://img.shields.io/badge/Artix_Linux-10A0CC?logo=artix-linux&logoColor=white)      | ✅ Полностью          | OpenRC/runit/s6/dinit |
-| ![Chimera Linux](https://img.shields.io/badge/Chimera_Linux-EF2D5E?logo=linux&logoColor=white)        | ✅ Полностью          | dinit              |
-| ![Void Linux](https://img.shields.io/badge/Void_Linux-478061?logo=void-linux&logoColor=white)         | ✅ Полностью          | runit              |
-| ![Slackware](https://img.shields.io/badge/Slackware-4B0062?logo=slackware&logoColor=white)            | ✅ Полностью          | sysVinit           |
-| ![Alpine Linux](https://img.shields.io/badge/Alpine_Linux-0D597F?logo=alpine-linux&logoColor=white)   | ✅ Полностью          | OpenRC             |
-| ![Gentoo](https://img.shields.io/badge/Gentoo-54487A?logo=gentoo&logoColor=white)                     | ✅ Полностью          | OpenRC             |
-| ![Solus](https://img.shields.io/badge/Solus-5294E2?logo=solus&logoColor=white)                        | ✅ Полностью          | Systemd            |
-| ![ALT Linux](https://img.shields.io/badge/ALT_Linux-0066CC?logo=linux&logoColor=white)                | ✅ Полностью          | Systemd            |
-| ![Ximper Linux](https://img.shields.io/badge/Ximper_Linux-FF6600?logo=linux&logoColor=white)          | ✅ Полностью          | Systemd            |
-| ![AntiX Linux](https://img.shields.io/badge/AntiX_Linux-0078D7?logo=debian&logoColor=white)           | ✅ Полностью          | sysVinit / runit   |
-| ![Pop!_OS](https://img.shields.io/badge/Pop!_OS-48B9C7?logo=popos&logoColor=white)                    | ✅ Полностью          | Systemd            |
-| ![Ubuntu](https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=white)                     | ✅ 18.04+             | Systemd            |
-| ![Kubuntu](https://img.shields.io/badge/Kubuntu-0079C1?logo=kubuntu&logoColor=white)                  | ✅ Полностью          | Systemd            |
-| ![Fedora](https://img.shields.io/badge/Fedora-blue?logo=Fedora&logoColor=white)                       | ✅ Полностью          | Systemd            |
-| ![Fedora Silverblue](https://img.shields.io/badge/Fedora_Silverblue-51A2DA?logo=Fedora&logoColor=white) | ✅ Полностью        | Systemd (immutable) |
-| ![Secureblue](https://img.shields.io/badge/Secureblue-4B0082?logo=Fedora&logoColor=white)             | ✅ Полностью          | Systemd (immutable) |
-| ![Bazzite](https://img.shields.io/badge/Bazzite-8A2BE2)                                               | ✅ Полностью          | Systemd            |
-| ![OpenSUSE](https://img.shields.io/badge/openSUSE-73BA25?logo=opensuse&logoColor=white)               | ✅ Полностью          | Systemd            |
-| ![NixOS](https://img.shields.io/badge/NixOS-5277C3?logo=nixos&logoColor=white)                        | 🧪 Экспериментально   | Через Flake        |
+Установщик умеет systemd, OpenRC, runit, s6, dinit и sysvinit. На Chimera отдельно подключается `chimera-repo-user`, без него нет `ipset`.
 
 ## ❓ Решение проблем
 
-**Частые проблемы:**
-
-1. **Права доступа** - запускайте скрипты с правами root
-2. **Бесконечное "подключение" к Discord** - запустите `utils-zapret.sh` → пункт 4 (обновить hosts)
-3. **Обход не работает / перестал работать** - попробуйте следующие шаги:
-   - Сначала попробуйте альтернативные конфигурации (ALT, FAKE и т.д.) через `$HOME/zapret-configs/install.sh`
-   - Обновите IPSet через `utils-zapret.sh` → пункт 4 (обновить IPSet)
-   - Проверьте режим IPSet через `utils-zapret.sh` → пункт 2 (переключить режим IPSet на `loaded`)
-   - Запустите тесты через `utils-zapret.sh` → пункт 9 (запустить тесты) для диагностики
-   - Если ничего не помогает, попробуйте создать новую конфигурацию на основе одной из существующих
+1. **Права** - `install.sh` запускается от пользователя, root просит сам через `sudo`
+2. **Discord висит на подключении** - `utils-zapret.sh`, пункт 5 (обновить hosts)
+3. **Обход не работает** - попробуйте другой профиль, обновите IPSet, проверьте режим `loaded`, прогоните тесты
+4. **Служба не поднимается** - `journalctl -u zapret -n 50 --no-pager`, там видно ошибки Lua и nfqws2
+5. **Свой путь установки** - `ZAPRET_DIR=/путь` переопределяет `~/zapret`
+6. **В журнале `cannot access hostlist file`** - демон ходит в `~/zapret` как обычный uid и не пробил закрытую домашнюю папку. `install.sh` пишет владельца установки в `~/zapret/.wsuser`; если файла нет, перезапустите `install.sh`
 
 > [!IMPORTANT]
-> **Стратегии со временем могут переставать работать.** Определенная стратегия может работать какое-то время, но со временем она может переставать работать из-за обнаружения. В репозитории представлены множество различных стратегий для обхода. Если ни одна из них вам не помогает, то вам необходимо создать новую, взяв за основу одну из представленных здесь и изменив её параметры.
+> **Стратегии перестают работать.** DPI обновляется, профиль может умереть через месяц. Если не помогает ни один - берите существующий и меняйте параметры, либо ждите обновления стратегий из upstream.
 
 **Для сложных случаев:**
-- Вопросы по Linux: [оригинальный репозиторий zapret](https://github.com/bol-van/zapret/issues)
-- Вопросы по Windows: [репозиторий Flowseal](https://github.com/Flowseal/zapret-discord-youtube/issues)
+- Linux: [zapret2 issues](https://github.com/bol-van/zapret2/issues)
+- Windows: [Flowseal issues](https://github.com/Flowseal/zapret-discord-youtube/issues)
 
 ## 💝 Поддержка проекта
 
-- ⭐ **Поставить звездочку** репозиторию (вверху страницы)
+- ⭐ **Звездочка** репозиторию
 - 💰 **[Поддержать разработчика](https://t.me/kartavslinks/8)**
-- 🐛 **Сообщить о багах** и предложить улучшения
+- 🐛 **Баги и идеи** через issues
 
 **Поддержите оригинального разработчика zapret:**
 https://github.com/bol-van/zapret/issues/590
 
 ## 📈 История звезд
 
-<a href="https://star-history.dera.page/#kartavkun/zapret-discord-youtube&Date">
+<a href="https://www.star-history.com/#kartavkun/zapret-discord-youtube&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=kartavkun/zapret-discord-youtube&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=kartavkun/zapret-discord-youtube&type=Date" />
-    <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=kartavkun/zapret-discord-youtube&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=kartavkun/zapret-discord-youtube&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=kartavkun/zapret-discord-youtube&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=kartavkun/zapret-discord-youtube&type=Date" />
   </picture>
 </a>
 
 ## 🙏 Благодарности
 
-- **[@bol-van](https://github.com/bol-van/)** - создатель оригинального [zapret](https://github.com/bol-van/zapret/)
-- **[@Flowseal](https://github.com/Flowseal)** - за конфигурации для Windows и Linux
-- **Сообществу** - за тестирование и обратную связь
+- **[@bol-van](https://github.com/bol-van/)** - создатель [zapret2](https://github.com/bol-van/zapret2)
+- **[@Flowseal](https://github.com/Flowseal)** - конфигурации и фейки
+- **Сообществу** - тесты и обратная связь
 
 ### 🩷 Контрибьюторы
 

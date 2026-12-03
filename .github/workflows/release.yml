@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: проверка и архив
         env:
@@ -23,9 +25,21 @@ jobs:
           sudo apt-get install -y -qq lua5.4
           utils/ci-check.sh "$NAME"
 
+      # заметки из заголовков коммитов: PR для этого не нужны
+      - name: заметки
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            git log --no-merges --pretty='- %s' "$prev..$GITHUB_REF_NAME" > notes.md
+          else
+            echo "Первый релиз" > notes.md
+          fi
+          [ -s notes.md ] || echo "Изменения без описания" > notes.md
+
       # ручной запуск сюда не доходит, он только собирает
       - name: релиз
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" ./*.tar.gz ./*.sha256 --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" ./*.tar.gz ./*.sha256 --notes-file notes.md --verify-tag

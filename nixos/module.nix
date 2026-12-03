@@ -31,6 +31,7 @@ let
       configName
       gameFilter
       youtubeWs
+      ipv6
       listGeneral
       listExclude
       ipsetAll
@@ -154,6 +155,13 @@ in
       default = null;
       description = "YouTube WS mode (null = default ws-disorder, 'disabled' = off)";
       example = "ws-disorder";
+    };
+
+    ipv6 = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Включить IPv6 в zapret (DISABLE_IPV6=0). Нужно, если у провайдера есть IPv6 и без него обход не работает";
+      example = true;
     };
 
     activeDiscordFake = lib.mkOption {

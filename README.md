@@ -271,6 +271,9 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
             # YouTube WS: null (по умолчанию ws-disorder), "ws-disorder", "ws-disorder2", "ws-fake", "disabled"
             youtubeWs = null;
 
+            # IPv6 в zapret: true, если у провайдера есть IPv6 и без него обход не работает
+            ipv6 = false;
+
             # Подмена активных фейков (аналог пункта "Заменить активные фейки" в utils-zapret).
             # Режим 1: ИМЯ .bin из репозитория Flowseal, файлы качаются сами
             # activeDiscordFake = "tls_clienthello_4pda_to.bin";

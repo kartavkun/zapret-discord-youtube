@@ -24,6 +24,7 @@
   configName ? "general",
   gameFilter ? null,
   youtubeWs ? null,
+  ipv6 ? false,
   listGeneral ? [ ],
   listExclude ? [ ],
   ipsetAll ? [ ],
@@ -228,9 +229,10 @@ stdenv.mkDerivation rec {
     mkdir -p $out/opt/zapret $out/bin
     cp -r * $out/opt/zapret/
 
-    # lua профилей: quic_upgrade и wssize_compensate, в релизе zapret2 их нет
+    # lua профилей: quic_upgrade, wssize_compensate и wssize_retry, в релизе zapret2 их нет
     cp ${configsSrc}/lua/quic-upgrade.lua $out/opt/zapret/lua/
     cp ${configsSrc}/lua/wssize-compensate.lua $out/opt/zapret/lua/
+    cp ${configsSrc}/lua/wssize-retry.lua $out/opt/zapret/lua/
 
     echo "Копирование hostlists..."
     mkdir -p $out/opt/zapret/hostlists
@@ -473,6 +475,9 @@ stdenv.mkDerivation rec {
     echo "Выбор конфигурации: ${configName}"
     if [ -f "$out/opt/zapret/configs/${configName}" ]; then
       cp "$out/opt/zapret/configs/${configName}" "$out/opt/zapret/config"
+      ${lib.optionalString ipv6 ''
+        ${gnused}/bin/sed -i 's/^DISABLE_IPV6=.*/DISABLE_IPV6=0/' "$out/opt/zapret/config"
+      ''}
       echo "Конфигурация '${configName}' установлена"
     else
       echo "Ошибка: конфигурация '${configName}' не найдена"

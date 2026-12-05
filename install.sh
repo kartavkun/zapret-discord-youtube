@@ -320,6 +320,27 @@ sync_port() {
   cp -rn "$src/hostlists/." "$ZAPRET_DIR/hostlists/"
 }
 
+# папка могла остаться от установки через sudo: возвращаем владельца, иначе
+# sync_port и write_config падают на config.bak/config.tmp
+ensure_owner() {
+  [ -d "$ZAPRET_DIR" ] || return 0
+  [ -w "$ZAPRET_DIR" ] && return 0
+
+  echo "Возвращаю владельца $ZAPRET_DIR пользователю $(id -un)..."
+  if ! $ELEVATE_CMD chown -R "$(id -u):$(id -g)" "$ZAPRET_DIR"; then
+    echo "Не удалось. Исправьте вручную: sudo chown -R $(id -un):$(id -gn) $ZAPRET_DIR"
+    exit 1
+  fi
+
+  # chown не добавляет запись, если папка была 555 или на read-only монтировании
+  $ELEVATE_CMD chmod -R u+rwX "$ZAPRET_DIR" 2>/dev/null || true
+  if [ ! -w "$ZAPRET_DIR" ]; then
+    echo "Папка всё ещё не пишется: $ZAPRET_DIR"
+    echo "Проверьте монтирование или права: sudo chmod -R u+rwX $ZAPRET_DIR"
+    exit 1
+  fi
+}
+
 # при `bash <(wget -qO- ...)` рядом скрипта нет, качаем репу во временную папку
 ensure_repo() {
   local src
@@ -967,6 +988,7 @@ choose_config() {
 
 # --- порядок работы ---
 
+ensure_owner
 ensure_repo
 ensure_engine
 ensure_wsuser

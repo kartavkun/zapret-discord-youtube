@@ -8,7 +8,7 @@
         },
         "write": {
             "ubus": {
-                "zapret-configs": ["apply", "service"]
+                "zapret-configs": ["apply", "service", "scan_begin", "scan_apply", "scan_end"]
             }
         }
     }

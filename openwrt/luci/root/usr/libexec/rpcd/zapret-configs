@@ -1,7 +1,7 @@
 #!/bin/sh
 # rpcd calls this executable with "list" or "call METHOD".
 if [ "${1:-}" = list ]; then
-    printf '%s\n' '{"status":{},"apply":{"strategy":"","game":""},"service":{"action":""}}'
+    printf '%s\n' '{"status":{},"apply":{"strategy":"","game":""},"service":{"action":""},"scan_begin":{},"scan_apply":{"token":"","strategy":""},"scan_end":{"token":""}}'
     exit 0
 fi
 [ "${1:-}" = call ] || exit 1
@@ -10,6 +10,7 @@ fi
 ZAPRET_DIR=/opt/zapret
 SERVICE=/etc/init.d/zapret
 state=/var/run/zapret-configs
+scan=$state/scan
 umask 077
 
 error() {
@@ -74,17 +75,103 @@ STRATEGIES
     else
         json_add_boolean busy 1
     fi
+    if [ -f "$scan/token" ]; then
+        json_add_boolean scanning 1
+    else
+        json_add_boolean scanning 0
+    fi
     json_dump
+}
+
+lock_operation() {
+    flock -xn 9 || error 'Дождитесь завершения текущей операции.'
+}
+
+available() {
+    lock_operation
+    [ ! -f "$scan/token" ] || error 'Идёт перебор стратегий.'
+}
+
+uptime_seconds() {
+    cut -d. -f1 /proc/uptime
+}
+
+renew_scan() {
+    now=$(uptime_seconds)
+    printf '%s\n' "$((now + 60))" >"$scan/deadline"
+}
+
+restore_scan() {
+    if [ ! -f "$scan/config" ] || { "$SERVICE" restart 9>&- && "$SERVICE" running >/dev/null 2>&1; }; then
+        rm -rf "$scan"
+        echo 'Активная стратегия восстановлена.'
+    else
+        echo 'Не удалось перезапустить службу с исходной конфигурацией.' >&2
+        return 1
+    fi
+}
+
+watch_scan() {
+    watched_token=$1
+    while sleep 5; do
+        (
+            flock -xn 9 || exit 2
+            [ "$(cat "$scan/token" 2>/dev/null)" = "$watched_token" ] || exit 0
+            deadline=$(cat "$scan/deadline")
+            [ "$(uptime_seconds)" -ge "$deadline" ] || exit 2
+            restore_scan >"$state/scan-recovery" 2>&1 || exit 2
+        ) 9>"$state/lock"
+        [ "$?" = 2 ] || break
+    done
+}
+
+start_scan() {
+    available
+    installed && [ -s "$ZAPRET_DIR/config" ] &&
+        "$SERVICE" running >/dev/null 2>&1 || error 'Сначала запустите Zapret.'
+    mkdir -p "$scan" || error 'Не удалось начать перебор.'
+    token=$(cat /proc/sys/kernel/random/uuid)
+    [ -n "$token" ] && renew_scan && printf '%s\n' "$token" >"$scan/token" ||
+        error 'Не удалось создать сеанс перебора.'
+    (
+        exec 9>&-
+        watch_scan "$token"
+    ) </dev/null >/dev/null 2>&1 &
+    json_init
+    json_add_string token "$token"
+    json_dump
+}
+
+require_scan() {
+    lock_operation
+    json_load "$(cat)" || error 'Некорректные параметры.'
+    json_get_var token token
+    [ -n "$token" ] && [ "$token" = "$(cat "$scan/token" 2>/dev/null)" ] ||
+        error 'Сеанс перебора завершился.'
+}
+
+check_strategy() {
+    case "$1" in ''|*/*|config.base) error 'Выберите стратегию из списка.';; esac
+    [ -f "$project/configs/$1" ] || error 'Выберите стратегию из списка.'
+}
+
+test_strategy() {
+    code=0
+    ZAPRET_TRIAL_DIR="$scan" sh "$project/install.sh" "$1" || code=$?
+    renew_scan || return 1
+    return "$code"
 }
 
 queue() {
     installed || error 'Сначала установите Zapret через SSH.'
-    flock -xn 9 || error 'Дождитесь завершения текущей операции.'
     rm -f "$state/result" || error 'Не удалось обновить состояние операции.'
     # Keep the lock in the worker. Subcommands (including daemons) must not inherit it.
     (
         code=0
-        "$@" 9>&- || code=$?
+        (
+            exec 9>&-
+            "$@"
+        ) || code=$?
         printf '%s\n' "$code" >"$state/result"
     ) </dev/null >"$state/output" 2>&1 &
     json_init
@@ -97,16 +184,17 @@ exec 9>"$state/lock" || error 'Не удалось открыть файл бл�
 case "${2:-}" in
     status) status;;
     apply)
+        available
         json_load "$(cat)" || error 'Некорректные параметры.'
         json_get_var strategy strategy
         json_get_var game game
         read_project || error 'Переустановите поддержку LuCI через SSH.'
-        case "$strategy" in ''|*/*|config.base) error 'Выберите стратегию из списка.';; esac
-        [ -f "$project/configs/$strategy" ] || error 'Выберите стратегию из списка.'
+        check_strategy "$strategy"
         case "$game" in off|tcp|udp|all) ;; *) error 'Выберите режим GameFilter из списка.';; esac
         queue sh "$project/install.sh" "$strategy" "$game"
         ;;
     service)
+        available
         json_load "$(cat)" || error 'Некорректные параметры.'
         json_get_var action action
         read_project || error 'Переустановите поддержку LuCI через SSH.'
@@ -114,6 +202,21 @@ case "${2:-}" in
             start|stop|restart|enable|disable|restore) queue sh "$project/utils-zapret.sh" "$action";;
             *) error 'Неизвестная команда службы.';;
         esac
+        ;;
+    scan_begin)
+        read_project || error 'Переустановите поддержку LuCI через SSH.'
+        start_scan
+        ;;
+    scan_apply)
+        require_scan
+        json_get_var strategy strategy
+        read_project || error 'Переустановите поддержку LuCI через SSH.'
+        check_strategy "$strategy"
+        queue test_strategy "$strategy"
+        ;;
+    scan_end)
+        require_scan
+        queue restore_scan
         ;;
     *) exit 1;;
 esac

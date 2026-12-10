@@ -20,6 +20,9 @@ case "$strategy" in ''|*/*|config.base) fail "укажите имя страте
 strategy_file=$PROJECT_DIR/configs/$strategy
 [ -f "$strategy_file" ] || fail "неизвестная стратегия: $strategy"
 [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ] || fail "сначала выполните sh setup.sh"
+if [ -n "${ZAPRET_TRIAL_DIR:-}" ]; then
+    [ "$#" -eq 1 ] && [ -d "$ZAPRET_TRIAL_DIR" ] || fail 'некорректный режим тестирования'
+fi
 lock_config
 work=$(mktemp -d "$ZAPRET_DIR/.configure.XXXXXX")
 marker=$ZAPRET_DIR/hostlists/.game_filter.enabled
@@ -64,14 +67,16 @@ trap 'exit 1' HUP INT TERM
 sh -n "$work/config"
 # nfqws reads these files after dropping root privileges, including when called by rpcd.
 (umask 022; mkdir -p "$ZAPRET_DIR/hostlists" "$ZAPRET_DIR/files/fake")
-for file in "$PROJECT_DIR"/hostlists/*.txt; do
-    name=${file##*/}
-    case "$name" in
-        *-user.txt) [ ! -e "$ZAPRET_DIR/hostlists/$name" ] || continue;;
-    esac
-    cp "$file" "$ZAPRET_DIR/hostlists/$name"
-    chmod 644 "$ZAPRET_DIR/hostlists/$name"
-done
+if [ -z "${ZAPRET_TRIAL_DIR:-}" ]; then
+    for file in "$PROJECT_DIR"/hostlists/*.txt; do
+        name=${file##*/}
+        case "$name" in
+            *-user.txt) [ ! -e "$ZAPRET_DIR/hostlists/$name" ] || continue;;
+        esac
+        cp "$file" "$ZAPRET_DIR/hostlists/$name"
+        chmod 644 "$ZAPRET_DIR/hostlists/$name"
+    done
+fi
 # Download only payloads referenced by this strategy, not every upstream asset.
 for file in $(grep -oE '/opt/zapret/files/fake/[A-Za-z0-9_.-]+' "$strategy_file" | sort -u); do
     if [ ! -s "$file" ]; then
@@ -102,6 +107,18 @@ fi
     # Upstream likewise splits NFQWS_OPT into arguments (paths have no spaces).
     "$ZAPRET_DIR/nfq/nfqws" --dry-run --qnum="${QNUM:-200}" $NFQWS_OPT
 ) || fail "nfqws отклонил стратегию; прежний config сохранён"
+if [ -n "${ZAPRET_TRIAL_DIR:-}" ]; then
+    # OpenWrt's upstream service sources ZAPRET_CONFIG for this restart only.
+    trial_config=$ZAPRET_TRIAL_DIR/config
+    cp "$work/config" "$trial_config"
+    if ! ZAPRET_CONFIG="$trial_config" "$SERVICE" restart 8>&- ||
+       ! ZAPRET_CONFIG="$trial_config" "$SERVICE" running 8>&-; then
+        "$SERVICE" restart 8>&- || true
+        fail 'не удалось запустить тестовую стратегию'
+    fi
+    echo "Запущена тестовая стратегия: $strategy"
+    exit 0
+fi
 backup=$ZAPRET_DIR/config.backup
 [ ! -f "$ZAPRET_DIR/config" ] || cp -p "$ZAPRET_DIR/config" "$work/config.previous"
 config_changed=1

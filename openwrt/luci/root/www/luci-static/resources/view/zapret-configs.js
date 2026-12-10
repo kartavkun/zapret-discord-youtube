@@ -11,6 +11,14 @@ const controlService = rpc.declare({
 	object: 'zapret-configs', method: 'service', params: ['action'], reject: true
 });
 
+const startScan = rpc.declare({ object: 'zapret-configs', method: 'scan_begin', reject: true });
+const scanStrategy = rpc.declare({
+	object: 'zapret-configs', method: 'scan_apply', params: ['token', 'strategy'], reject: true
+});
+const endScan = rpc.declare({
+	object: 'zapret-configs', method: 'scan_end', params: ['token'], reject: true
+});
+
 const endpoints = [
 	['YouTube', 'https://www.youtube.com/'],
 	['YouTube API', 'https://youtubei.googleapis.com/'],
@@ -72,7 +80,10 @@ return view.extend({
 				status.running ? 'Служба запущена. ' : 'Служба остановлена. ',
 				status.enabled ? 'Автозапуск включён.' : 'Автозапуск выключен.'
 			]));
-			if (status.busy) {
+			if (status.scanning) {
+				content.push(E('p', { class: 'spinning' }, ['Идёт перебор стратегий.']));
+				window.setTimeout(() => this.refresh(), 3000);
+			} else if (status.busy) {
 				content.push(E('p', { class: 'spinning' }, ['Выполняется операция…']));
 				window.setTimeout(() => this.refresh(), 1500);
 			} else {
@@ -82,8 +93,11 @@ return view.extend({
 					content.push(E('p', {}, [
 						`Стратегия: ${status.strategy || 'не выбрана'}. GameFilter: ${status.game}.`
 					]));
-				if (status.running && status.strategy)
+				if (status.running && status.strategy) {
 					content.push(this.strategyTest(status.strategy));
+					if (L.hasViewPermission())
+						content.push(this.strategyScan(status.strategies || []));
+				}
 				if (status.code != null) {
 					content.push(E('p', { class: status.code ? 'alert-message error' : 'alert-message success' }, [
 						status.code ? 'Операция завершилась с ошибкой.' : 'Операция выполнена.'
@@ -162,6 +176,106 @@ return view.extend({
 			E('h3', {}, [`Проверка стратегии ${strategy}`]),
 			E('p', {}, ['Запросы отправляются из этого браузера. Проверяется HTTPS-доступ.']),
 			testButton, results
+		]);
+	},
+
+	strategyScan: function(strategies) {
+		const output = E('div', { 'aria-live': 'polite' });
+		const cancel = button('Остановить перебор', () => { this.scanCancelled = true; }, false);
+		cancel.disabled = true;
+		const begin = button('Проверить все стратегии', async () => {
+			const controls = Array.from(this.panel.querySelectorAll('button'));
+			controls.forEach(control => { control.disabled = true; });
+			cancel.disabled = false;
+			this.scanCancelled = false;
+			const results = [];
+			let token;
+			let failure;
+			try {
+				const session = await startScan();
+				if (!session.token)
+					throw new Error(session.error || 'Не удалось начать перебор.');
+				token = session.token;
+				for (const strategy of strategies) {
+					if (this.scanCancelled)
+						break;
+					output.replaceChildren(E('p', { class: 'spinning' }, [
+						`${results.length + 1}/${strategies.length} · ${strategy}`
+					]));
+					const run = await this.waitForScanJob(await scanStrategy(token, strategy));
+					if (run.code !== 0) {
+						results.push({ strategy, count: -1, detail: run.output || 'Ошибка запуска' });
+						continue;
+					}
+					const checks = await Promise.all(endpoints.map(([, url]) => checkEndpoint(url)));
+					results.push({
+						strategy,
+						count: checks.filter(result => result === 'Получен HTTPS-ответ').length,
+						detail: endpoints.filter((_, index) => checks[index] !== 'Получен HTTPS-ответ')
+							.map(([label]) => label).join(', ')
+					});
+				}
+			} catch (error) {
+				failure = error.message;
+			} finally {
+				if (token) {
+					try {
+						const restored = await this.waitForScanJob(await endScan(token));
+						if (restored.code !== 0)
+							throw new Error('Не удалось восстановить исходную стратегию сразу. Роутер повторит попытку.');
+					} catch (error) {
+						failure = failure ? `${failure} ${error.message}` : error.message;
+					}
+				}
+				controls.forEach(control => { control.disabled = false; });
+				cancel.disabled = true;
+			}
+			output.replaceChildren(this.scanResults(results, strategies.length, failure));
+		}, false);
+
+		return E('div', { class: 'cbi-section' }, [
+			E('h3', {}, ['Подбор стратегии']),
+			E('p', {}, [
+				'Запускайте с клиента без VPN, TUN и прокси. Временно переключает стратегии для всей сети. ',
+				'Браузер может переиспользовать соединения. После теста роутер возвращает исходную стратегию.'
+			]),
+			begin, ' ', cancel, output
+		]);
+	},
+
+	waitForScanJob: async function(reply) {
+		if (!reply.accepted)
+			throw new Error(reply.error || 'Не удалось запустить операцию.');
+		for (let attempt = 0; attempt < 480; attempt++) {
+			const status = await getStatus();
+			if (!status.busy)
+				return status;
+			await new Promise(resolve => window.setTimeout(resolve, 1000));
+		}
+		throw new Error('Роутер не завершил операцию вовремя.');
+	},
+
+	scanResults: function(results, total, failure) {
+		results.sort((a, b) => b.count - a.count);
+		const best = results[0]?.count || 0;
+		const winners = best > 0 ? results.filter(row => row.count === best).map(row => row.strategy) : [];
+		const rows = results.map(row => E('tr', { class: 'tr' }, [
+			E('td', { class: 'td' }, [row.strategy]),
+			E('td', { class: 'td' }, [row.count < 0 ? 'Ошибка запуска' : `${row.count}/${endpoints.length}`]),
+			E('td', { class: 'td', style: 'white-space: pre-wrap' }, [row.detail])
+		]));
+		return E('div', {}, [
+			failure ? E('p', { class: 'alert-message error' }, [failure]) : '',
+			E('p', {}, [
+				`Проверено ${results.length} из ${total}. `,
+				winners.length ? `Лучший результат — ${best}/${endpoints.length}: ${winners.join(', ')}.` :
+					'Успешных ответов нет.'
+			]),
+			E('table', { class: 'table' }, [
+				E('tr', { class: 'tr table-titles' }, ['Стратегия', 'HTTPS-ответы', 'Сбои']
+					.map(title => E('th', { class: 'th' }, [title]))),
+				...rows
+			])
 		]);
 	},
 

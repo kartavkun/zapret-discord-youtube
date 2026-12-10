@@ -31,8 +31,9 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     for path in [project / 'install.sh', *list((project / 'configs').rglob('*'))]:
         if path.is_file():
             path.write_text(path.read_text().replace('/opt/zapret', str(target)))
-    def run(*args, ok=True):
-        result = subprocess.run(['sh', str(project / 'install.sh'), *args], capture_output=True, text=True, umask=0o077)
+    def run(*args, ok=True, variables=None):
+        result = subprocess.run(['sh', str(project / 'install.sh'), *args], capture_output=True, text=True,
+                                umask=0o077, env=dict(os.environ, **(variables or {})))
         assert (result.returncode == 0) == ok, result.stdout + result.stderr
     (target / 'config').write_text('# original\n')
     (target / 'config.router').write_text('OPENWRT_LAN="lan guest"\n')
@@ -54,6 +55,13 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     previous_backup = (target / 'config.backup').read_text()
     game = target / 'hostlists/.game_filter.enabled'
     game.write_text('tcp\n')
+    trial = root / 'trial'
+    trial.mkdir()
+    run('general (SIMPLE FAKE)', variables={'ZAPRET_TRIAL_DIR': str(trial)})
+    assert (trial / 'config').read_text().startswith('# general (SIMPLE FAKE)\n')
+    assert (target / 'config').read_text() == config
+    assert (target / 'config.backup').read_text() == previous_backup
+    assert game.read_text() == 'tcp\n'
     (root / 'reject-config').touch()
     run('general', 'udp', ok=False)
     assert (target / 'config').read_text() == config

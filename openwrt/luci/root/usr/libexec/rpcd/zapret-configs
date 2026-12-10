@@ -1,7 +1,7 @@
 #!/bin/sh
 # rpcd calls this executable with "list" or "call METHOD".
 if [ "${1:-}" = list ]; then
-    printf '%s\n' '{"status":{},"apply":{"strategy":"","game":""},"service":{"action":""},"scan_begin":{},"scan_apply":{"token":"","strategy":""},"scan_end":{"token":""}}'
+    printf '%s\n' '{"status":{},"apply":{"strategy":"","game":""},"service":{"action":""},"scan_run":{},"scan_begin":{},"scan_apply":{"token":"","strategy":""},"scan_end":{"token":""}}'
     exit 0
 fi
 [ "${1:-}" = call ] || exit 1
@@ -77,6 +77,9 @@ STRATEGIES
     fi
     if [ -f "$scan/token" ]; then
         json_add_boolean scanning 1
+        if [ -f "$scan/progress" ]; then
+            json_add_string scan_progress "$(cat "$scan/progress" 2>/dev/null)"
+        fi
     else
         json_add_boolean scanning 0
     fi
@@ -125,7 +128,7 @@ watch_scan() {
     done
 }
 
-start_scan() {
+reserve_scan() {
     available
     installed && [ -s "$ZAPRET_DIR/config" ] &&
         "$SERVICE" running >/dev/null 2>&1 || error 'Сначала запустите Zapret.'
@@ -137,6 +140,10 @@ start_scan() {
         exec 9>&-
         watch_scan "$token"
     ) </dev/null >/dev/null 2>&1 &
+}
+
+start_scan() {
+    reserve_scan
     json_init
     json_add_string token "$token"
     json_dump
@@ -160,6 +167,18 @@ test_strategy() {
     ZAPRET_TRIAL_DIR="$scan" sh "$project/install.sh" "$1" || code=$?
     renew_scan || return 1
     return "$code"
+}
+
+run_router_scan() {
+    scan_code=0
+    sh "$project/openwrt/test-strategies.sh" "$scan" || scan_code=$?
+    if restore_scan >"$state/scan-recovery" 2>&1; then
+        echo 'Исходная стратегия восстановлена.'
+    else
+        tail -n 3 "$state/scan-recovery" >&2
+        return 1
+    fi
+    return "$scan_code"
 }
 
 queue() {
@@ -202,6 +221,13 @@ case "${2:-}" in
             start|stop|restart|enable|disable|restore) queue sh "$project/utils-zapret.sh" "$action";;
             *) error 'Неизвестная команда службы.';;
         esac
+        ;;
+    scan_run)
+        read_project || error 'Переустановите поддержку LuCI через SSH.'
+        [ -f "$project/openwrt/test-strategies.sh" ] && command -v curl >/dev/null 2>&1 ||
+            error 'Для полного перебора нужна актуальная версия проекта и curl.'
+        reserve_scan
+        queue run_router_scan
         ;;
     scan_begin)
         read_project || error 'Переустановите поддержку LuCI через SSH.'

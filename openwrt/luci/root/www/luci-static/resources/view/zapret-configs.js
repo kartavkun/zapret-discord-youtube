@@ -11,6 +11,7 @@ const controlService = rpc.declare({
 	object: 'zapret-configs', method: 'service', params: ['action'], reject: true
 });
 
+const runRouterScan = rpc.declare({ object: 'zapret-configs', method: 'scan_run', reject: true });
 const startScan = rpc.declare({ object: 'zapret-configs', method: 'scan_begin', reject: true });
 const scanStrategy = rpc.declare({
 	object: 'zapret-configs', method: 'scan_apply', params: ['token', 'strategy'], reject: true
@@ -81,7 +82,7 @@ return view.extend({
 				status.enabled ? 'Автозапуск включён.' : 'Автозапуск выключен.'
 			]));
 			if (status.scanning) {
-				content.push(E('p', { class: 'spinning' }, ['Идёт перебор стратегий.']));
+				content.push(E('p', { class: 'spinning' }, [status.scan_progress ? `Перебор на роутере · ${status.scan_progress}` : 'Идёт перебор стратегий.']));
 				window.setTimeout(() => this.refresh(), 3000);
 			} else if (status.busy) {
 				content.push(E('p', { class: 'spinning' }, ['Выполняется операция…']));
@@ -96,14 +97,17 @@ return view.extend({
 				if (status.running && status.strategy) {
 					content.push(this.strategyTest(status.strategy));
 					if (L.hasViewPermission())
-						content.push(this.strategyScan(status.strategies || []));
+						content.push(
+							button('Проверить все стратегии на роутере', () => this.run(runRouterScan), true),
+							this.strategyScan(status.strategies || [])
+						);
 				}
 				if (status.code != null) {
 					content.push(E('p', { class: status.code ? 'alert-message error' : 'alert-message success' }, [
 						status.code ? 'Операция завершилась с ошибкой.' : 'Операция выполнена.'
 					]));
 					if (status.output)
-						content.push(E('details', {}, [E('summary', {}, ['Вывод команды']), E('pre', {}, [status.output])]));
+						content.push(E('details', {}, [E('summary', {}, ['Результат операции']), E('pre', {}, [status.output])]));
 				}
 			}
 		}
@@ -183,7 +187,7 @@ return view.extend({
 		const output = E('div', { 'aria-live': 'polite' });
 		const cancel = button('Остановить перебор', () => { this.scanCancelled = true; }, false);
 		cancel.disabled = true;
-		const begin = button('Проверить все стратегии', async () => {
+		const begin = button('Проверить все стратегии из браузера', async () => {
 			const controls = Array.from(this.panel.querySelectorAll('button'));
 			controls.forEach(control => { control.disabled = true; });
 			cancel.disabled = false;
@@ -234,7 +238,7 @@ return view.extend({
 		}, false);
 
 		return E('div', { class: 'cbi-section' }, [
-			E('h3', {}, ['Подбор стратегии']),
+			E('h3', {}, ['Проверка с устройства']),
 			E('p', {}, [
 				'Запускайте с клиента без VPN, TUN и прокси. Временно переключает стратегии для всей сети. ',
 				'Браузер может переиспользовать соединения. После теста роутер возвращает исходную стратегию.'

@@ -11,6 +11,35 @@ const controlService = rpc.declare({
 	object: 'zapret-configs', method: 'service', params: ['action'], reject: true
 });
 
+const endpoints = [
+	['YouTube', 'https://www.youtube.com/'],
+	['YouTube API', 'https://youtubei.googleapis.com/'],
+	['Изображения YouTube', 'https://i.ytimg.com/'],
+	['Видеосерверы YouTube', 'https://redirector.googlevideo.com/'],
+	['Discord', 'https://discord.com/'],
+	['Discord CDN', 'https://cdn.discordapp.com/']
+];
+
+async function checkEndpoint(url) {
+	const controller = new AbortController();
+	const timer = window.setTimeout(() => controller.abort(), 8000);
+	try {
+		await fetch(url, {
+			method: 'HEAD',
+			mode: 'no-cors',
+			credentials: 'omit',
+			cache: 'no-store',
+			referrerPolicy: 'no-referrer',
+			signal: controller.signal
+		});
+		return 'Получен HTTPS-ответ';
+	} catch {
+		return controller.signal.aborted ? 'Тайм-аут' : 'Нет HTTPS-ответа';
+	} finally {
+		window.clearTimeout(timer);
+	}
+}
+
 function button(label, action, primary) {
 	return E('button', {
 		type: 'button',
@@ -53,6 +82,8 @@ return view.extend({
 					content.push(E('p', {}, [
 						`Стратегия: ${status.strategy || 'не выбрана'}. GameFilter: ${status.game}.`
 					]));
+				if (status.running && status.strategy)
+					content.push(this.strategyTest(status.strategy));
 				if (status.code != null) {
 					content.push(E('p', { class: status.code ? 'alert-message error' : 'alert-message success' }, [
 						status.code ? 'Операция завершилась с ошибкой.' : 'Операция выполнена.'
@@ -107,6 +138,31 @@ return view.extend({
 		return E('div', { class: 'cbi-section' }, actions.map(([action, label]) =>
 			E('span', { class: 'cbi-button-group' }, [button(label, () => this.run(() => controlService(action)), false), ' '])
 		));
+	},
+
+	strategyTest: function(strategy) {
+		const results = E('ul', { 'aria-live': 'polite' });
+		const testButton = button('Проверить активную стратегию', async () => {
+			testButton.disabled = true;
+			const rows = endpoints.map(([label, url]) =>
+				E('li', {}, [`${label} (${new URL(url).hostname}) — проверяется…`]));
+			results.replaceChildren(...rows);
+
+			try {
+				await Promise.all(endpoints.map(async ([label, url], index) => {
+					const result = await checkEndpoint(url);
+					rows[index].textContent = `${label} (${new URL(url).hostname}) — ${result}`;
+				}));
+			} finally {
+				testButton.disabled = false;
+			}
+		}, false);
+
+		return E('div', { class: 'cbi-section' }, [
+			E('h3', {}, [`Проверка стратегии ${strategy}`]),
+			E('p', {}, ['Запросы отправляются из этого браузера. Проверяется HTTPS-доступ.']),
+			testButton, results
+		]);
 	},
 
 	refresh: function() {

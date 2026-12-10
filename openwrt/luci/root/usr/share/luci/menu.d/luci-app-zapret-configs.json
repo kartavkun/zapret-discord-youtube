@@ -1,0 +1,13 @@
+{
+    "admin/services/zapret-configs": {
+        "title": "Zapret",
+        "order": 90,
+        "action": {
+            "type": "view",
+            "path": "zapret-configs"
+        },
+        "depends": {
+            "acl": ["luci-app-zapret-configs"]
+        }
+    }
+}

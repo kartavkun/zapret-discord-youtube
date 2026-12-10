@@ -2,7 +2,7 @@
 set -eu
 . "$(dirname "$0")/openwrt/common.sh"
 if [ "${1:-}" = --help ]; then
-    echo 'Использование: sh install.sh [имя стратегии | --list]'
+    echo 'Использование: sh install.sh [имя стратегии [off|tcp|udp|all] | --list]'
     exit 0
 fi
 if [ "${1:-}" = --list ]; then
@@ -12,13 +12,46 @@ if [ "${1:-}" = --list ]; then
     exit 0
 fi
 require_router
+[ "$#" -le 2 ] || fail 'проверьте аргументы через --help'
+game=${2:-}
+case "$game" in ''|off|tcp|udp|all) ;; *) fail 'игровой режим: off|tcp|udp|all';; esac
 strategy=${1:-general}
 case "$strategy" in ''|*/*|config.base) fail "укажите имя стратегии из --list";; esac
 strategy_file=$PROJECT_DIR/configs/$strategy
 [ -f "$strategy_file" ] || fail "неизвестная стратегия: $strategy"
 [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ] || fail "сначала выполните sh setup.sh"
+lock_config
 work=$(mktemp -d "$ZAPRET_DIR/.configure.XXXXXX")
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+marker=$ZAPRET_DIR/hostlists/.game_filter.enabled
+marker_changed=
+config_changed=
+rollback_game() {
+    [ -n "$marker_changed" ] || return 0
+    if [ -f "$work/game.previous" ]; then
+        mv "$work/game.previous" "$marker"
+    else
+        rm -f "$marker"
+    fi
+    marker_changed=
+}
+rollback_config() {
+    [ -n "$config_changed" ] || return 0
+    if [ -f "$work/config.previous" ]; then
+        mv "$work/config.previous" "$ZAPRET_DIR/config"
+        "$SERVICE" restart 8>&- || true
+    else
+        rm -f "$ZAPRET_DIR/config"
+        "$SERVICE" stop 8>&- || true
+    fi
+    config_changed=
+}
+cleanup() {
+    rollback_game
+    rollback_config
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 # Preserve local network settings separately from the selected strategy.
 {
     printf '# %s\n' "$strategy"
@@ -29,22 +62,38 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
     cat "$strategy_file"
 } > "$work/config"
 sh -n "$work/config"
-mkdir -p "$ZAPRET_DIR/hostlists" "$ZAPRET_DIR/files/fake"
+# nfqws reads these files after dropping root privileges, including when called by rpcd.
+(umask 022; mkdir -p "$ZAPRET_DIR/hostlists" "$ZAPRET_DIR/files/fake")
 for file in "$PROJECT_DIR"/hostlists/*.txt; do
     name=${file##*/}
     case "$name" in
         *-user.txt) [ ! -e "$ZAPRET_DIR/hostlists/$name" ] || continue;;
     esac
     cp "$file" "$ZAPRET_DIR/hostlists/$name"
+    chmod 644 "$ZAPRET_DIR/hostlists/$name"
 done
 # Download only payloads referenced by this strategy, not every upstream asset.
 for file in $(grep -oE '/opt/zapret/files/fake/[A-Za-z0-9_.-]+' "$strategy_file" | sort -u); do
-    [ ! -s "$file" ] || continue
-    name=${file##*/}
-    fetch "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/$name" "$work/$name"
-    [ -s "$work/$name" ] || fail "пустой файл $name"
-    mv "$work/$name" "$file"
+    if [ ! -s "$file" ]; then
+        name=${file##*/}
+        fetch "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/$name" "$work/$name"
+        [ -s "$work/$name" ] || fail "пустой файл $name"
+        chmod 644 "$work/$name"
+        mv "$work/$name" "$file"
+    else
+        chmod 644 "$file"
+    fi
 done
+if [ -n "$game" ]; then
+    [ ! -f "$marker" ] || cp -p "$marker" "$work/game.previous"
+    marker_changed=1
+    if [ "$game" = off ]; then
+        rm -f "$marker"
+    else
+        printf '%s\n' "$game" > "$work/game"
+        mv "$work/game" "$marker"
+    fi
+fi
 # Evaluate in a subshell; do not pollute installation variables with the config.
 (
     . "$work/config"
@@ -54,14 +103,17 @@ done
     "$ZAPRET_DIR/nfq/nfqws" --dry-run --qnum="${QNUM:-200}" $NFQWS_OPT
 ) || fail "nfqws отклонил стратегию; прежний config сохранён"
 backup=$ZAPRET_DIR/config.backup
-[ ! -f "$ZAPRET_DIR/config" ] || cp -p "$ZAPRET_DIR/config" "$backup"
+[ ! -f "$ZAPRET_DIR/config" ] || cp -p "$ZAPRET_DIR/config" "$work/config.previous"
+config_changed=1
 mv "$work/config" "$ZAPRET_DIR/config"
-if ! "$SERVICE" restart; then
-    if [ -f "$backup" ]; then
-        cp -p "$backup" "$ZAPRET_DIR/config"
-        "$SERVICE" restart || true
-    fi
-    fail "не удалось перезапустить zapret; восстановлен предыдущий config, если он существовал"
+publish_backup() {
+    [ -f "$work/config.previous" ] || return 0
+    cp -p "$work/config.previous" "$work/config.backup" && mv "$work/config.backup" "$backup"
+}
+if ! "$SERVICE" restart 8>&- || ! publish_backup; then
+    fail "не удалось применить настройки zapret; возвращаем предыдущую конфигурацию"
 fi
-"$SERVICE" enable
-echo "Применена стратегия: $strategy. Резервная копия: $backup"
+config_changed= marker_changed=
+# Keep the CLI installer's autostart behavior. Applying settings in LuCI leaves it to the service controls.
+[ -n "$game" ] || "$SERVICE" enable 8>&-
+echo "Применена стратегия: $strategy"

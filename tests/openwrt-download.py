@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='zapret-download-') as tmp:
     fixture = root / 'zapret-discord-youtube-openwrt'
     (fixture / 'openwrt').mkdir(parents=True)
     (fixture / 'configs').mkdir()
-    for name in ('install.sh', 'utils-zapret.sh', 'openwrt/common.sh', 'configs/config.base'):
+    for name in ('install.sh', 'install-luci.sh', 'utils-zapret.sh', 'openwrt/common.sh', 'configs/config.base'):
         (fixture / name).touch()
     (fixture / 'setup.sh').write_text('read -r answer\nprintf "%s:%s" "$answer" "$1" > "' + str(root / 'result') + '"\n')
     archive = root / 'archive.tar.gz'

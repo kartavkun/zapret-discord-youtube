@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -31,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
         if path.is_file():
             path.write_text(path.read_text().replace('/opt/zapret', str(target)))
     def run(*args, ok=True):
-        result = subprocess.run(['sh', str(project / 'install.sh'), *args], capture_output=True, text=True)
+        result = subprocess.run(['sh', str(project / 'install.sh'), *args], capture_output=True, text=True, umask=0o077)
         assert (result.returncode == 0) == ok, result.stdout + result.stderr
     (target / 'config').write_text('# original\n')
     (target / 'config.router').write_text('OPENWRT_LAN="lan guest"\n')
@@ -41,6 +42,8 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     run('general (SIMPLE FAKE)')
     assert user.read_text() == 'my.example\n'
     assert (target / 'config.backup').read_text() == '# original\n'
+    for file in [target / 'hostlists/list-google.txt', *list((target / 'files/fake').glob('*'))]:
+        assert stat.S_IMODE(file.stat().st_mode) == 0o644
     config = (target / 'config').read_text()
     assert 'OPENWRT_LAN="lan guest"' in config
     # Match the upstream service queue default and honour a router override.
@@ -48,14 +51,26 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     os.environ['EXPECTED_QNUM'] = '321'
     run('general')
     config = (target / 'config').read_text()
+    previous_backup = (target / 'config.backup').read_text()
+    game = target / 'hostlists/.game_filter.enabled'
+    game.write_text('tcp\n')
     (root / 'reject-config').touch()
-    run('general', ok=False)
+    run('general', 'udp', ok=False)
     assert (target / 'config').read_text() == config
+    assert (target / 'config.backup').read_text() == previous_backup
+    assert game.read_text() == 'tcp\n'
     (root / 'reject-config').unlink()
     (root / 'reject-restart').touch()
-    run('general', ok=False)
+    run('general', 'udp', ok=False)
     assert (target / 'config').read_text() == config
+    assert (target / 'config.backup').read_text() == previous_backup
+    assert game.read_text() == 'tcp\n'
     (root / 'reject-restart').unlink()
+    run('general', 'all')
+    assert game.read_text() == 'all\n'
+    run('general', 'off')
+    assert not game.exists()
+    run('general', 'invalid', ok=False)
     run('../general', ok=False)
     for strategy in (project / 'configs').iterdir():
         if strategy.is_file() and strategy.name != 'config.base':

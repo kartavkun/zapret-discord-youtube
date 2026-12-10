@@ -1,0 +1,15 @@
+{
+    "luci-app-zapret-configs": {
+        "description": "Manage Zapret preset and service",
+        "read": {
+            "ubus": {
+                "zapret-configs": ["status"]
+            }
+        },
+        "write": {
+            "ubus": {
+                "zapret-configs": ["apply", "service"]
+            }
+        }
+    }
+}

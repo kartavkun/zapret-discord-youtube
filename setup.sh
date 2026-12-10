@@ -3,18 +3,21 @@
 set -eu
 . "$(dirname "$0")/openwrt/common.sh"
 require_router
-prepare_downloads
-# An existing installation is never replaced implicitly.
-if [ -x "$ZAPRET_DIR/nfq/nfqws" ] && [ -x "$SERVICE" ]; then
-    exec sh "$PROJECT_DIR/install.sh" general
+[ "$#" -le 1 ] || fail 'использование: sh setup.sh [папка с релизом zapret]'
+if ! command -v curl >/dev/null 2>&1 || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+    prepare_downloads
 fi
-if [ "$#" -gt 0 ]; then
+# Reuse the existing service and keep the selected preset across project updates.
+if [ -x "$ZAPRET_DIR/nfq/nfqws" ] && [ -x "$SERVICE" ]; then
+    strategy=$(current_strategy) || strategy=general
+elif [ "$#" -gt 0 ]; then
     upstream=$(CDPATH= cd -- "$1" && pwd)
     [ -f "$upstream/install_easy.sh" ] || fail "нет install_easy.sh в $upstream"
     (cd "$upstream" && sh ./install_easy.sh)
 else
     work=$(mktemp -d /tmp/zapret-install.XXXXXX)
-    trap 'rm -rf "$work"' EXIT HUP INT TERM
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
     fetch https://api.github.com/repos/bol-van/zapret/releases/latest "$work/release.json"
     version=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$work/release.json" | head -n 1)
     case "$version" in ''|*[!a-zA-Z0-9._-]*) fail "не удалось определить версию zapret";; esac
@@ -28,4 +31,7 @@ else
     (cd "$upstream" && sh ./install_easy.sh)
 fi
 [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ] || fail "штатная установка zapret не завершена"
-sh "$PROJECT_DIR/install.sh" general
+sh "$PROJECT_DIR/install.sh" "${strategy:-general}"
+if [ -d /usr/share/luci/menu.d ] && [ -x /etc/init.d/rpcd ]; then
+    sh "$PROJECT_DIR/install-luci.sh"
+fi

@@ -1,0 +1,119 @@
+#!/bin/sh
+# rpcd calls this executable with "list" or "call METHOD".
+if [ "${1:-}" = list ]; then
+    printf '%s\n' '{"status":{},"apply":{"strategy":"","game":""},"service":{"action":""}}'
+    exit 0
+fi
+[ "${1:-}" = call ] || exit 1
+. /usr/share/libubox/jshn.sh
+
+ZAPRET_DIR=/opt/zapret
+SERVICE=/etc/init.d/zapret
+state=/var/run/zapret-configs
+umask 077
+
+error() {
+    json_init
+    json_add_string error "$1"
+    json_dump
+    exit 0
+}
+
+read_project() {
+    IFS= read -r project 2>/dev/null </etc/zapret-configs-project || return 1
+    case "$project" in /*) ;; *) return 1;; esac
+    [ -f "$project/install.sh" ] && [ -f "$project/utils-zapret.sh" ]
+}
+
+installed() {
+    [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ]
+}
+
+status() {
+    json_init
+    if read_project && installed; then
+        json_add_boolean installed 1
+        strategies=$(sh "$project/install.sh" --list) || error 'Не удалось получить список стратегий.'
+        json_add_array strategies
+        while IFS= read -r strategy; do
+            [ -z "$strategy" ] || json_add_string '' "$strategy"
+        done <<STRATEGIES
+$strategies
+STRATEGIES
+        json_close_array
+        json_add_string strategy "$(sed -n '1s/^# //p;1q' "$ZAPRET_DIR/config" 2>/dev/null)"
+        game=off
+        if [ -f "$ZAPRET_DIR/hostlists/.game_filter.enabled" ]; then
+            game=$(cat "$ZAPRET_DIR/hostlists/.game_filter.enabled")
+        fi
+        case "$game" in tcp|udp|all) ;; *) game=off;; esac
+        json_add_string game "$game"
+        if "$SERVICE" running >/dev/null 2>&1; then
+            json_add_boolean running 1
+        else
+            json_add_boolean running 0
+        fi
+        if "$SERVICE" enabled >/dev/null 2>&1; then
+            json_add_boolean enabled 1
+        else
+            json_add_boolean enabled 0
+        fi
+        [ ! -f "$ZAPRET_DIR/config.backup" ] || json_add_boolean backup 1
+    else
+        json_add_boolean installed 0
+    fi
+
+    # Read the result under the same lock as the worker publishing it.
+    if flock -sn 9; then
+        json_add_boolean busy 0
+        if [ -f "$state/result" ]; then
+            IFS= read -r code <"$state/result"
+            json_add_int code "$code"
+            json_add_string output "$(tail -c 4096 "$state/output")"
+        fi
+    else
+        json_add_boolean busy 1
+    fi
+    json_dump
+}
+
+queue() {
+    installed || error 'Сначала установите Zapret через SSH.'
+    flock -xn 9 || error 'Дождитесь завершения текущей операции.'
+    rm -f "$state/result" || error 'Не удалось обновить состояние операции.'
+    # Keep the lock in the worker. Subcommands (including daemons) must not inherit it.
+    (
+        code=0
+        "$@" 9>&- || code=$?
+        printf '%s\n' "$code" >"$state/result"
+    ) </dev/null >"$state/output" 2>&1 &
+    json_init
+    json_add_boolean accepted 1
+    json_dump
+}
+
+mkdir -p "$state" || error 'Не удалось создать каталог состояния.'
+exec 9>"$state/lock" || error 'Не удалось открыть файл блокировки.'
+case "${2:-}" in
+    status) status;;
+    apply)
+        json_load "$(cat)" || error 'Некорректные параметры.'
+        json_get_var strategy strategy
+        json_get_var game game
+        read_project || error 'Переустановите поддержку LuCI через SSH.'
+        case "$strategy" in ''|*/*|config.base) error 'Выберите стратегию из списка.';; esac
+        [ -f "$project/configs/$strategy" ] || error 'Выберите стратегию из списка.'
+        case "$game" in off|tcp|udp|all) ;; *) error 'Выберите режим GameFilter из списка.';; esac
+        queue sh "$project/install.sh" "$strategy" "$game"
+        ;;
+    service)
+        json_load "$(cat)" || error 'Некорректные параметры.'
+        json_get_var action action
+        read_project || error 'Переустановите поддержку LuCI через SSH.'
+        case "$action" in
+            start|stop|restart|enable|disable|restore) queue sh "$project/utils-zapret.sh" "$action";;
+            *) error 'Неизвестная команда службы.';;
+        esac
+        ;;
+    *) exit 1;;
+esac

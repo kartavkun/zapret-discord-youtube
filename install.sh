@@ -62,11 +62,20 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+# The desktop defaults in main force iptables. OpenWrt with fw4 uses nftables.
+firewall=
+if command -v fw4 >/dev/null 2>&1; then
+    firewall=nftables
+fi
 # Preserve local network settings separately from the selected strategy.
 {
     printf '# %s\n' "$strategy"
     # Insert the profile before the base config's YouTube Lua post-processing.
-    awk -v profile="$strategy_file" '
+    awk -v profile="$strategy_file" -v firewall="$firewall" '
+        /^FWTYPE=/ {
+            if (firewall != "") print "FWTYPE=" firewall
+            next
+        }
         /^#NFQWS2_OPT=$/ {
             while ((getline line < profile) > 0) print line
             close(profile)

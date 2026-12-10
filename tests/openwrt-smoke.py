@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
         assert stat.S_IMODE(file.stat().st_mode) == 0o644
     config = (target / 'config').read_text()
     assert config.index('NFQWS2_OPT="') < config.index('YOUTUBE_WS_FILE=')
+    assert 'FWTYPE=iptables' not in config
     assert 'OPENWRT_LAN="lan guest"' in config
     # Match the upstream service queue default and honour a router override.
     (target / 'config.router').write_text('OPENWRT_LAN="lan guest"\nQNUM=321\n')

@@ -1,0 +1,45 @@
+name: release
+
+# тег v* -> архив и релиз, ручной запуск -> только сборка для проверки
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: проверка и архив
+        env:
+          NAME: zapret-discord-youtube-${{ github.ref_name }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.4
+          utils/ci-check.sh "$NAME"
+
+      # заметки из заголовков коммитов: PR для этого не нужны
+      - name: заметки
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            git log --no-merges --pretty='- %s' "$prev..$GITHUB_REF_NAME" > notes.md
+          else
+            echo "Первый релиз" > notes.md
+          fi
+          [ -s notes.md ] || echo "Изменения без описания" > notes.md
+
+      # ручной запуск сюда не доходит, он только собирает
+      - name: релиз
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ./*.tar.gz ./*.sha256 --notes-file notes.md --verify-tag

@@ -26,7 +26,7 @@ main() {
         https://codeload.github.com/kartavkun/zapret-discord-youtube/tar.gz/refs/heads/openwrt
     tar -xzf "$work/project.tar.gz" -C "$work"
     source_dir=$work/zapret-discord-youtube-openwrt
-    for file in setup.sh install.sh install-luci.sh utils-zapret.sh openwrt/common.sh configs/config.base; do
+    for file in setup.sh install.sh install-luci.sh utils-zapret.sh openwrt/common.sh strategies/config.base lua/quic-upgrade.lua; do
         [ -f "$source_dir/$file" ] || {
             echo "Ошибка: в архиве нет $file" >&2
             exit 1

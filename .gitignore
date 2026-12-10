@@ -1,7 +1,17 @@
-# Ignore NixOS files
+# результат nix-сборки
 result
-flake.lock
 
-# Other ignore
+# остальное
 hostlists/.game_filter.enabled
+hostlists/.youtube_ws.enabled
+hostlists/ipset-all.txt.backup
 utils/log
+/.updates/
+
+# если репу положили в ~/zapret, движок и данные не коммитим
+/zapret2/
+/config
+/config.tmp
+/config.bak
+/.wsuser
+/.no-alias

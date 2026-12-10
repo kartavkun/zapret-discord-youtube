@@ -2,14 +2,20 @@
 set -eu
 . "$(dirname "$0")/openwrt/common.sh"
 if [ "${1:-}" = --help ]; then
-    echo 'Использование: sh install.sh [имя стратегии [off|tcp|udp|all] | --list]'
+    echo 'Использование: sh install.sh [имя стратегии [off|tcp|udp|all] | --list | --check имя стратегии]'
     exit 0
 fi
 if [ "${1:-}" = --list ]; then
-    for file in "$PROJECT_DIR"/configs/*; do
+    for file in "$PROJECT_DIR"/strategies/*; do
         [ -f "$file" ] && [ "${file##*/}" != config.base ] && basename "$file"
     done
     exit 0
+fi
+check=
+if [ "${1:-}" = --check ]; then
+    [ "$#" -eq 2 ] || fail 'укажите имя стратегии для проверки'
+    shift
+    check=1
 fi
 require_router
 [ "$#" -le 2 ] || fail 'проверьте аргументы через --help'
@@ -17,9 +23,10 @@ game=${2:-}
 case "$game" in ''|off|tcp|udp|all) ;; *) fail 'игровой режим: off|tcp|udp|all';; esac
 strategy=${1:-general}
 case "$strategy" in ''|*/*|config.base) fail "укажите имя стратегии из --list";; esac
-strategy_file=$PROJECT_DIR/configs/$strategy
+strategy_file=$PROJECT_DIR/strategies/$strategy
 [ -f "$strategy_file" ] || fail "неизвестная стратегия: $strategy"
-[ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ] || fail "сначала выполните sh setup.sh"
+[ -x "$ZAPRET_DIR/nfq2/nfqws2" ] || fail 'сначала установите движок zapret2'
+[ -n "$check" ] || [ -x "$SERVICE" ] || fail 'сначала выполните sh setup.sh'
 if [ -n "${ZAPRET_TRIAL_DIR:-}" ]; then
     [ "$#" -eq 1 ] && [ -d "$ZAPRET_TRIAL_DIR" ] || fail 'некорректный режим тестирования'
 fi
@@ -58,14 +65,20 @@ trap 'exit 1' HUP INT TERM
 # Preserve local network settings separately from the selected strategy.
 {
     printf '# %s\n' "$strategy"
-    cat "$PROJECT_DIR/configs/config.base"
+    # Insert the profile before the base config's YouTube Lua post-processing.
+    awk -v profile="$strategy_file" '
+        /^#NFQWS2_OPT=$/ {
+            while ((getline line < profile) > 0) print line
+            close(profile)
+            next
+        }
+        { print }
+    ' "$PROJECT_DIR/strategies/config.base"
     printf '\n'
     [ ! -f "$ZAPRET_DIR/config.router" ] || cat "$ZAPRET_DIR/config.router"
-    printf '\n'
-    cat "$strategy_file"
 } > "$work/config"
 sh -n "$work/config"
-# nfqws reads these files after dropping root privileges, including when called by rpcd.
+# nfqws2 reads these files after dropping root privileges, including when called by rpcd.
 (umask 022; mkdir -p "$ZAPRET_DIR/hostlists" "$ZAPRET_DIR/files/fake")
 if [ -z "${ZAPRET_TRIAL_DIR:-}" ]; then
     for file in "$PROJECT_DIR"/hostlists/*.txt; do
@@ -76,11 +89,18 @@ if [ -z "${ZAPRET_TRIAL_DIR:-}" ]; then
         cp "$file" "$ZAPRET_DIR/hostlists/$name"
         chmod 644 "$ZAPRET_DIR/hostlists/$name"
     done
+    if [ ! -f "$ZAPRET_DIR/.wsuser" ]; then
+        printf '%s\n' daemon >"$ZAPRET_DIR/.wsuser"
+    fi
+    for name in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua; do
+        cp "$PROJECT_DIR/lua/$name" "$ZAPRET_DIR/lua/$name"
+        chmod 644 "$ZAPRET_DIR/lua/$name"
+    done
 fi
 # Download only payloads referenced by this strategy, not every upstream asset.
-for file in $(grep -oE '/opt/zapret/files/fake/[A-Za-z0-9_.-]+' "$strategy_file" | sort -u); do
+for name in $(strategy_fake_names "$strategy_file"); do
+    file=$ZAPRET_DIR/files/fake/$name
     if [ ! -s "$file" ]; then
-        name=${file##*/}
         fetch "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/$name" "$work/$name"
         [ -s "$work/$name" ] || fail "пустой файл $name"
         chmod 644 "$work/$name"
@@ -101,12 +121,17 @@ if [ -n "$game" ]; then
 fi
 # Evaluate in a subshell; do not pollute installation variables with the config.
 (
+    ZAPRET_BASE=$ZAPRET_DIR
     . "$work/config"
-    [ -n "${NFQWS_OPT:-}" ] || fail "NFQWS_OPT пуст"
+    [ -n "${NFQWS2_OPT:-}" ] || fail 'NFQWS2_OPT пуст'
     set -f
-    # Upstream likewise splits NFQWS_OPT into arguments (paths have no spaces).
-    "$ZAPRET_DIR/nfq/nfqws" --dry-run --qnum="${QNUM:-200}" $NFQWS_OPT
-) || fail "nfqws отклонил стратегию; прежний config сохранён"
+    # Match the Lua initialization and queue used by the upstream OpenWrt service.
+    "$ZAPRET_DIR/nfq2/nfqws2" --dry-run --qnum="${QNUM:-300}" --user="$WS_USER" --fwmark="$DESYNC_MARK" \
+        --lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
+        --lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
+        --lua-init=@"$ZAPRET_DIR/lua/zapret-auto.lua" $NFQWS2_OPT
+) || fail 'nfqws2 отклонил стратегию; прежний config сохранён'
+[ -z "$check" ] || exit 0
 if [ -n "${ZAPRET_TRIAL_DIR:-}" ]; then
     # OpenWrt's upstream service sources ZAPRET_CONFIG for this restart only.
     trial_config=$ZAPRET_TRIAL_DIR/config

@@ -21,7 +21,7 @@ case "${1:-}" in
 esac
 
 [ -d /usr/share/luci/menu.d ] && [ -x /etc/init.d/rpcd ] || fail 'сначала установите LuCI'
-[ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ] || fail 'сначала выполните sh setup.sh'
+[ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq2/nfqws2" ] || fail 'сначала выполните sh setup.sh'
 if ! command -v flock >/dev/null 2>&1; then
     install_openwrt_packages flock
 fi

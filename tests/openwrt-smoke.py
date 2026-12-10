@@ -11,26 +11,27 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     root = Path(tmp)
     project = root / 'project'
     project.mkdir()
-    for name in ('install.sh', 'utils-zapret.sh', 'configs', 'hostlists', 'openwrt'):
+    for name in ('install.sh', 'utils-zapret.sh', 'strategies', 'lua', 'hostlists', 'openwrt'):
         src = source / name
         if src.is_dir():
             shutil.copytree(src, project / name)
         else:
             shutil.copy2(src, project / name)
     target = root / 'zapret'
-    (target / 'nfq').mkdir(parents=True)
+    (target / 'nfq2').mkdir(parents=True)
+    (target / 'lua').mkdir()
     service = root / 'service'
     service.write_text('#!/bin/sh\n[ ! -e "' + str(root / 'reject-restart') + '" ]\n')
     service.chmod(0o755)
-    nfqws = target / 'nfq/nfqws'
-    nfqws.write_text('#!/bin/sh\n[ "$1" = --dry-run ] && [ "$2" = "--qnum=${EXPECTED_QNUM:-200}" ] && [ ! -e "' + str(root / 'reject-config') + '" ]\n')
+    nfqws = target / 'nfq2/nfqws2'
+    nfqws.write_text('#!/bin/sh\n[ "$1" = --dry-run ] && [ "$2" = "--qnum=${EXPECTED_QNUM:-300}" ] && [ ! -e "' + str(root / 'reject-config') + '" ]\n')
     nfqws.chmod(0o755)
     common = project / 'openwrt/common.sh'
-    common.write_text(common.read_text().replace('ZAPRET_DIR=/opt/zapret', f'ZAPRET_DIR={target}').replace('SERVICE=/etc/init.d/zapret', f'SERVICE={service}') + '\nrequire_router() { :; }\nfetch() { echo fake > "$2"; }\n')
+    common.write_text(common.read_text().replace('ZAPRET_DIR=${ZAPRET_DIR:-/opt/zapret2}', f'ZAPRET_DIR={target}').replace('SERVICE=/etc/init.d/zapret2', f'SERVICE={service}') + '\nrequire_router() { :; }\nfetch() { echo fake > "$2"; }\n')
     # Rewrite fixture paths, including the payload discovery pattern.
-    for path in [project / 'install.sh', *list((project / 'configs').rglob('*'))]:
+    for path in [project / 'install.sh', *list((project / 'strategies').rglob('*'))]:
         if path.is_file():
-            path.write_text(path.read_text().replace('/opt/zapret', str(target)))
+            path.write_text(path.read_text().replace('/opt/zapret2', str(target)))
     def run(*args, ok=True, variables=None):
         result = subprocess.run(['sh', str(project / 'install.sh'), *args], capture_output=True, text=True,
                                 umask=0o077, env=dict(os.environ, **(variables or {})))
@@ -46,6 +47,7 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     for file in [target / 'hostlists/list-google.txt', *list((target / 'files/fake').glob('*'))]:
         assert stat.S_IMODE(file.stat().st_mode) == 0o644
     config = (target / 'config').read_text()
+    assert config.index('NFQWS2_OPT="') < config.index('YOUTUBE_WS_FILE=')
     assert 'OPENWRT_LAN="lan guest"' in config
     # Match the upstream service queue default and honour a router override.
     (target / 'config.router').write_text('OPENWRT_LAN="lan guest"\nQNUM=321\n')
@@ -80,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     assert not game.exists()
     run('general', 'invalid', ok=False)
     run('../general', ok=False)
-    for strategy in (project / 'configs').iterdir():
+    for strategy in (project / 'strategies').iterdir():
         if strategy.is_file() and strategy.name != 'config.base':
             run(strategy.name)
     print('PASS: all current strategies render; user lists, overrides, validation failure and restart rollback')

@@ -7,8 +7,8 @@ fi
 [ "${1:-}" = call ] || exit 1
 . /usr/share/libubox/jshn.sh
 
-ZAPRET_DIR=/opt/zapret
-SERVICE=/etc/init.d/zapret
+ZAPRET_DIR=/opt/zapret2
+SERVICE=/etc/init.d/zapret2
 state=/var/run/zapret-configs
 scan=$state/scan
 umask 077
@@ -27,7 +27,7 @@ read_project() {
 }
 
 installed() {
-    [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq/nfqws" ]
+    [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq2/nfqws2" ]
 }
 
 status() {
@@ -159,7 +159,7 @@ require_scan() {
 
 check_strategy() {
     case "$1" in ''|*/*|config.base) error 'Выберите стратегию из списка.';; esac
-    [ -f "$project/configs/$1" ] || error 'Выберите стратегию из списка.'
+    [ -f "$project/strategies/$1" ] || error 'Выберите стратегию из списка.'
 }
 
 test_strategy() {

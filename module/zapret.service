@@ -1,0 +1,20 @@
+[Unit]
+Description=zapret2 DPI bypass
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=10
+StartLimitBurst=5
+
+[Service]
+Type=forking
+# init-скрипт фонит nfqws2 и пишет pid сюда, без PIDFile systemd не заметит падение
+PIDFile=/run/nfqws2_1.pid
+Restart=on-failure
+RestartSec=5
+RemainAfterExit=no
+TimeoutSec=30
+ExecStart=@ENGINE_DIR@/init.d/sysv/zapret2 start
+ExecStop=@ENGINE_DIR@/init.d/sysv/zapret2 stop
+
+[Install]
+WantedBy=multi-user.target

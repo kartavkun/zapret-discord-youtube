@@ -56,13 +56,15 @@ echo "Установка SELinux модуля..."
 $ELEVATE_CMD semodule -i "$OUTPUT_PP"
 
 echo "Установка контекстов файлов..."
-# Для стандартного пути
-$ELEVATE_CMD semanage fcontext -a -t bin_t "/opt/zapret/init.d/sysv/zapret" 2>/dev/null || true
+# первым аргументом приходит ZAPRET_DIR (обычно ~/zapret)
+ZAPRET_DIR="${1:-${ZAPRET_DIR:-$HOME/zapret}}"
 
-# Для всей папки /opt/zapret (важно для Bazzite)
-$ELEVATE_CMD semanage fcontext -a -t bin_t "/opt/zapret(/.*)?" 2>/dev/null || true
+$ELEVATE_CMD semanage fcontext -a -t bin_t "$ZAPRET_DIR/init.d/sysv/zapret2" 2>/dev/null || true
+
+# для всей папки (важно для Bazzite)
+$ELEVATE_CMD semanage fcontext -a -t bin_t "$ZAPRET_DIR(/.*)?" 2>/dev/null || true
 
 echo "Применение контекстов..."
-$ELEVATE_CMD restorecon -R -v /opt/zapret
+$ELEVATE_CMD restorecon -R -v "$ZAPRET_DIR"
 
 echo "✓ SELinux модуль успешно установлен"

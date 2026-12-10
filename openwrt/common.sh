@@ -1,7 +1,7 @@
 # Shared helpers for BusyBox ash. Source from an entry point.
 PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ZAPRET_DIR=/opt/zapret
-SERVICE=/etc/init.d/zapret
+ZAPRET_DIR=${ZAPRET_DIR:-/opt/zapret2}
+SERVICE=/etc/init.d/zapret2
 fail() { echo "Ошибка: $*" >&2; exit 1; }
 require_router() {
     [ -f /etc/openwrt_release ] || fail "нужен OpenWrt"
@@ -41,7 +41,7 @@ current_strategy() {
     [ -f "$ZAPRET_DIR/config" ] || return 1
     selected=$(sed -n '1s/^# //p;1q' "$ZAPRET_DIR/config")
     case "$selected" in ''|*/*|config.base) return 1;; esac
-    [ -f "$PROJECT_DIR/configs/$selected" ] || return 1
+    [ -f "$PROJECT_DIR/strategies/$selected" ] || return 1
     printf '%s\n' "$selected"
 }
 
@@ -50,4 +50,8 @@ lock_config() {
     command -v flock >/dev/null 2>&1 || return 0
     exec 8>"$ZAPRET_DIR/.configure.lock"
     flock -xn 8 || fail "подождите завершения другой операции zapret"
+}
+
+strategy_fake_names() {
+    grep -oE 'files/fake/[A-Za-z0-9_.-]+' "$@" | sed 's|.*/||' | sort -u
 }

@@ -366,7 +366,9 @@ local function restart_zapret(elevate_cmd)
     
     local output = execute_cmd("command -v systemctl >/dev/null 2>&1 && echo 1 || echo 0")
     if output and output:match("1") then
-        local cmd = elevate_cmd .. " systemctl restart zapret"
+        -- после пачки рестартов systemd может держать start-limit-hit, снимаем перед запуском
+        local cmd = elevate_cmd .. " systemctl reset-failed zapret >/dev/null 2>&1; " ..
+                    elevate_cmd .. " systemctl restart zapret"
         local _, code = execute_cmd(cmd)
         if code == 0 then
             log_ok("Zapret перезапущен (systemd)")
@@ -394,6 +396,27 @@ local function restart_zapret(elevate_cmd)
         end
     end
     
+    output = execute_cmd("command -v s6-rc >/dev/null 2>&1 && [ -d /etc/s6/adminsv/zapret ] && echo 1 || echo 0")
+    if output and output:match("1") then
+        -- служба oneshot: сначала опустить, потом поднять заново
+        local cmd = elevate_cmd .. " sh -c " ..
+            shell_quote("s6-rc -d change zapret >/dev/null 2>&1; s6-rc -u change zapret")
+        local code = os_execute_code(cmd)
+        if code == 0 then
+            log_ok("Zapret перезапущен (s6)")
+            return true
+        end
+    end
+
+    output = execute_cmd("command -v dinitctl >/dev/null 2>&1 && [ -d /etc/dinit.d ] && echo 1 || echo 0")
+    if output and output:match("1") then
+        local _, code = execute_cmd(elevate_cmd .. " dinitctl restart zapret")
+        if code == 0 then
+            log_ok("Zapret перезапущен (dinit)")
+            return true
+        end
+    end
+
     output = execute_cmd("command -v service >/dev/null 2>&1 && echo 1 || echo 0")
     if output and output:match("1") then
         local cmd = elevate_cmd .. " service zapret restart"
@@ -464,13 +487,47 @@ local function set_ipset_mode(mode, ipset_file, backup_file)
         log_info("IPSet очищен (режим 'any')")
     elseif mode == "restore" then
         if file_exists(backup_file) then
-            local cmd = "mv " .. shell_quote(backup_file) .. " " .. shell_quote(backup_file)
+            local cmd = "mv " .. shell_quote(backup_file) .. " " .. shell_quote(ipset_file)
             os.execute(cmd)
             log_info("IPSet восстановлен из backup")
         else
             log_warn("Backup файл не найден для восстановления")
         end
     end
+end
+
+-- профиль меняем поверх текущего конфига пользователя, иначе тест сбросит
+-- FWTYPE, IPv6 и flow offload на значения из config.base
+local function build_profile_config(base_path, strategy_path, out_path, profile_name)
+    local base = read_file(base_path)
+    local strategy = read_file(strategy_path)
+    if not base or not strategy then return false end
+
+    -- имя профиля в первой строке стратегии не нужно, оно есть отдельно
+    local body = strategy:gsub("^[^\n]*\n", "", 1)
+
+    local out = {}
+    local skipping = false
+    local inserted = false
+    for line in ((base:gsub("\n$", "")) .. "\n"):gmatch("(.-)\n") do
+        if line:match('^NFQWS2_OPT="') then
+            out[#out + 1] = body:gsub("\n$", "")
+            skipping = true
+            inserted = true
+        elseif line:match('^#NFQWS2_OPT=') then
+            -- заглушка из config.base: просто ставим тело профиля
+            out[#out + 1] = body:gsub("\n$", "")
+            inserted = true
+        elseif skipping then
+            if line == '"' then skipping = false end
+        else
+            out[#out + 1] = line
+        end
+    end
+
+    if not inserted then return false end
+    out[1] = "# " .. profile_name
+    return write_file(out_path, table.concat(out, "\n") .. "\n")
 end
 
 -- DPI defaults
@@ -1323,15 +1380,15 @@ local function main()
     local utils_dir = arg[0]:match("(.*/)") or "./"
     local root_dir = utils_dir .. "../"
     
-    local configs_dir = os.getenv("ZAPRET_TEST_CONFIGS_DIR") or (root_dir .. "configs")
+    local configs_dir = os.getenv("ZAPRET_TEST_CONFIGS_DIR") or (root_dir .. "strategies")
     -- в NixOS ZAPRET_TEST_CONFIGS_DIR уже содержит склеенные конфиги, склеивать нечего
     local config_base
     if not os.getenv("ZAPRET_TEST_CONFIGS_DIR") then
-        config_base = root_dir .. "configs/config.base"
+        config_base = root_dir .. "strategies/config.base"
     end
     local targets_file = os.getenv("ZAPRET_TEST_TARGETS_FILE") or (utils_dir .. "targets.txt")
     local log_dir = os.getenv("ZAPRET_TEST_LOG_DIR") or (utils_dir .. "log")
-    local zapret_config = os.getenv("ZAPRET_TEST_CONFIG") or "/opt/zapret/config"
+    local zapret_config = os.getenv("ZAPRET_TEST_CONFIG") or ((os.getenv("ZAPRET_DIR") or (os.getenv("HOME") .. "/zapret")) .. "/config")
     local zapret_config_backup = os.getenv("ZAPRET_TEST_CONFIG_BACKUP") or (zapret_config .. ".back")
 
     local curl_check = execute_cmd("which curl")
@@ -1353,7 +1410,7 @@ local function main()
     end
 
     local configs = {}
-    local handle = io.popen("ls -1 " .. shell_quote(configs_dir) .. " 2>/dev/null | grep -v '^\\.' | grep -v '^old' | grep -v '^config\\.base$' | sort")
+    local handle = io.popen("ls -1 " .. shell_quote(configs_dir) .. " 2>/dev/null | grep -v '^\\.' | grep -v '^old' | grep -v '^config\\.base$' | sort -V")
     if handle then
         for line in handle:lines() do
             if line ~= "" and line ~= "old configs" then
@@ -1421,7 +1478,7 @@ local function main()
         end
     end
 
-    local ipset_file = os.getenv("ZAPRET_TEST_IPSET_FILE") or "/opt/zapret/hostlists/ipset-all.txt"
+    local ipset_file = os.getenv("ZAPRET_TEST_IPSET_FILE") or ((os.getenv("ZAPRET_DIR") or (os.getenv("HOME") .. "/zapret")) .. "/hostlists/ipset-all.txt")
     local ipset_backup = ipset_file .. ".test-backup"
     local original_ipset_status = nil
     
@@ -1432,6 +1489,11 @@ local function main()
             set_ipset_mode("any", ipset_file, ipset_backup)
             if restart_zapret(elevate_cmd) then
                 wait_zapret_ready()
+            else
+                log_error("Zapret не перезапустился, тест остановлен")
+                set_ipset_mode("restore", ipset_file, ipset_backup)
+                os.remove(zapret_config_backup)
+                os.exit(1)
             end
         end
     end
@@ -1454,18 +1516,34 @@ local function main()
         end
 
         do
-            if config_base and file_exists(config_base) then
-                -- вставляем стратегию на место заглушки #NFQWS_OPT=, как в полных конфигах
-                os.execute("sed -e " .. shell_quote("/^#NFQWS_OPT=/r " .. source_config) ..
-                    " -e " .. shell_quote("/^#NFQWS_OPT=/d") ..
-                    " " .. shell_quote(config_base) .. " > " .. shell_quote(zapret_config))
-            else
-                os.execute("cat " .. shell_quote(source_config) .. " > " .. shell_quote(zapret_config))
+            local config_ready = false
+            local base_path = nil
+            if file_exists(zapret_config_backup) then
+                base_path = zapret_config_backup
+            elseif config_base and file_exists(config_base) then
+                base_path = config_base
             end
-        end
-        log_info("Конфиг скопирован в " .. zapret_config)
 
-        if restart_zapret(elevate_cmd) then
+            if base_path then
+                config_ready = build_profile_config(base_path, source_config, zapret_config, config)
+                if not config_ready then
+                    log_error("Не удалось собрать конфиг из " .. base_path)
+                end
+            else
+                -- в Nix-сборке готовые конфиги уже лежат в configs
+                config_ready = os_execute_code("cat " .. shell_quote(source_config) .. " > " .. shell_quote(zapret_config)) == 0
+            end
+
+            if not config_ready then
+                log_error("Профиль пропущен: " .. config)
+                goto continue
+            end
+            log_info("Конфиг скопирован в " .. zapret_config)
+
+            if not restart_zapret(elevate_cmd) then
+                log_error("Zapret не перезапустился, профиль пропущен: " .. config)
+                goto continue
+            end
             wait_zapret_ready()
         end
 
@@ -1560,7 +1638,9 @@ local function main()
     end
     
     if need_restart then
-        restart_zapret(elevate_cmd)
+        if not restart_zapret(elevate_cmd) then
+            log_error("Не удалось перезапустить zapret после теста, проверь службу вручную")
+        end
     end
 
     print("")

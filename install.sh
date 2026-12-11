@@ -511,6 +511,8 @@ ensure_fakes() {
 # cp -n: пользовательские списки не затираем
 ensure_lists() {
   mkdir -p "$ZAPRET_DIR/hostlists"
+  # REPO_DIR уже указывает на ZAPRET_DIR: списки разложил sync_port, копировать сами в себя нечего
+  [ "$REPO_DIR" = "$ZAPRET_DIR" ] && return 0
   if ! cp -rn "$REPO_DIR/hostlists/." "$ZAPRET_DIR/hostlists/"; then
     echo "Не удалось скопировать hostlists."
     exit 1

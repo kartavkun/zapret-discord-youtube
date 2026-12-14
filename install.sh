@@ -16,7 +16,10 @@ FLOWSEAL_BIN_URL="https://github.com/Flowseal/zapret-discord-youtube/raw/refs/he
 
 # dinit-юниты для Chimera берём из форка по пину: поднял коммит - обнови хэши ниже
 DINIT_COMMIT="f4434adba1a6adb53452fd389605bcdfb496f594"
-DINIT_BASE_URL="https://raw.githubusercontent.com/Lintech-1/zapret2/$DINIT_COMMIT/init.d/dinit"
+DINIT_BASE_URLS=(
+  "https://raw.githubusercontent.com/Lintech-1/zapret2/$DINIT_COMMIT/init.d/dinit"
+  "https://codeberg.org/Lintech/zapret2/raw/commit/$DINIT_COMMIT/init.d/dinit"
+)
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zapret2-install.XXXXXX") || exit 1
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -598,7 +601,7 @@ install_s6_service() {
 
 install_dinit_service() {
   local src="$TMP_DIR/dinit"
-  local spec name expected actual
+  local spec name expected actual url ok
   # имя:sha256, считано с файлов в форке
   local files=(
     "zapret2:e5821933efd1e4e81db4d7da33aba5a506719d2cdd632af0f4904b082d1408ea"
@@ -610,7 +613,14 @@ install_dinit_service() {
   for spec in "${files[@]}"; do
     name="${spec%%:*}"
     expected="${spec#*:}"
-    if ! fetch "$DINIT_BASE_URL/$name" "$src/$name"; then
+    ok=0
+    for url in "${DINIT_BASE_URLS[@]}"; do
+      if fetch "$url/$name" "$src/$name" 2>/dev/null; then
+        ok=1
+        break
+      fi
+    done
+    if [ "$ok" -ne 1 ]; then
       echo "Не удалось скачать dinit-скрипт $name"
       return 1
     fi

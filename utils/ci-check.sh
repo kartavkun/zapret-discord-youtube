@@ -8,6 +8,7 @@ name="${1:-zapret-discord-youtube-ci}"
 bash -n install.sh
 bash -n utils-zapret.sh
 bash -n module/fixfilecontext.sh
+bash -n openwrt/custom.d/50-wssize.sh
 
 lua_check=""
 for candidate in luac5.4 luac; do

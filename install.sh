@@ -829,6 +829,25 @@ write_config() {
     fi
   fi
 
+  # старые конфиги собраны без блока WS или с блоком из прошлой версии без маркеров:
+  # без актуального блока режим включается в меню, а профиля в nfqws2 нет
+  if ! grep -q '^# >>> youtube-ws' "$tmp"; then
+    awk '
+      /^# Youtube WS: / { inws = 1; buf = $0 "\n"; next }
+      inws {
+        buf = buf $0 "\n"
+        if ($0 == "fi") {
+          if (buf !~ /YOUTUBE_WS_PROFILE=/) printf "%s", buf
+          inws = 0; buf = ""
+        }
+        next
+      }
+      { print }
+      END { if (inws) printf "%s", buf }
+    ' "$tmp" > "$tmp.ws" && mv -f "$tmp.ws" "$tmp"
+    sed -n '/^# >>> youtube-ws/,/^# <<< youtube-ws/p' "$REPO_DIR/strategies/config.base" >> "$tmp"
+  fi
+
   # без NFQWS2_OPT конфиг пустой, рабочий не затираем
   if ! grep -q '^NFQWS2_OPT="' "$tmp"; then
     echo "В $name нет NFQWS2_OPT"

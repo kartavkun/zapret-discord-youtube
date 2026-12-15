@@ -146,6 +146,7 @@ FILTER_TTL_EXPIRED_ICMP=1
 # comment if not required
 #GETLIST=
 
+# >>> youtube-ws
 # Youtube WS: отдельный профиль с wssize для googlevideo, как в Flowseal 2.0.0.
 # по умолчанию включён, режим берём из hostlists/.youtube_ws.enabled (mode=...)
 YOUTUBE_WS_FILE="$ZAPRET_BASE/hostlists/.youtube_ws.enabled"
@@ -159,13 +160,13 @@ case "$YOUTUBE_WS_MODE" in
     ;;
   ws-fake)
     YOUTUBE_WS_EXTRA="--blob=gz:0x00000000"
-    YOUTUBE_WS_ACTIONS="--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero"
+    YOUTUBE_WS_ACTIONS="--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=seq:ip_id_conn:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=seq:ip_id_conn"
     ;;
   ws-disorder2)
-    YOUTUBE_WS_ACTIONS="--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero"
+    YOUTUBE_WS_ACTIONS="--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=seq:ip_id_conn"
     ;;
   *)
-    YOUTUBE_WS_ACTIONS="--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"
+    YOUTUBE_WS_ACTIONS="--lua-desync=multidisorder:pos=1,midsld-1:ip_id=seq:ip_id_conn"
     ;;
 esac
 
@@ -184,3 +185,4 @@ if [ "$YOUTUBE_WS_MODE" != "disabled" ]; then
       ;;
   esac
 fi
+# <<< youtube-ws

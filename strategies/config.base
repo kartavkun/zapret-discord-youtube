@@ -172,7 +172,7 @@ esac
 
 if [ "$YOUTUBE_WS_MODE" != "disabled" ]; then
   NFQWS2_OPT="--ipcache-hostname=1 --lua-init=@$ZAPRET_BASE/lua/wssize-compensate.lua --lua-init=@$ZAPRET_BASE/lua/wssize-retry.lua $YOUTUBE_WS_EXTRA $NFQWS2_OPT"
-  YOUTUBE_WS_PROFILE="--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello $YOUTUBE_WS_ACTIONS --new"
+  YOUTUBE_WS_PROFILE="--name=GooglevideoWS --filter-l3=ipv4 --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello $YOUTUBE_WS_ACTIONS --new"
   # профиль ставим отдельной строкой перед первым --name=, иначе sed вставит его в каждый профиль
   case "$NFQWS2_OPT" in
     *"--name="*)

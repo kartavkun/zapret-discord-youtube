@@ -24,6 +24,8 @@ zapret_custom_firewall_nft()
 {
   local rules check_rc
   [ "$NFQWS2_ENABLE" = 1 ] || return 0
+  # при выключенном WS не создаём таблицу и не держим очередь
+  [ "$YOUTUBE_WS_MODE" = disabled ] && return 0
 
   # селективные правила завязаны на postnat, иначе только полный queue
   if ! is_postnat; then
@@ -64,6 +66,7 @@ EOF
 
 zapret_custom_firewall_nft_flush()
 {
+  # вызывается при stop, пока файл хука ещё на месте
   local rules
   rules="$(mktemp /tmp/z2-wssize-nft.XXXXXX)" || return 1
   z2_wssize_delete_commands > "$rules"

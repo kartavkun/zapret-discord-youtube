@@ -313,7 +313,7 @@ sync_port() {
   echo "Раскладываю скрипты в $ZAPRET_DIR..."
   mkdir -p "$ZAPRET_DIR"
   rm -rf "$ZAPRET_DIR/strategies" "$ZAPRET_DIR/utils" "$ZAPRET_DIR/module" "$ZAPRET_DIR/nixos"
-  for item in install.sh utils-zapret.sh strategies module utils lua flake.nix flake.lock nixos; do
+  for item in install.sh utils-zapret.sh strategies module utils lua flake.nix flake.lock nixos openwrt; do
     [ -e "$src/$item" ] || continue
     cp -a "$src/$item" "$ZAPRET_DIR/"
   done
@@ -459,6 +459,17 @@ ensure_lua() {
       exit 1
     fi
   done
+}
+
+# хук для WS, работает в nftables и iptables; при выключенном WS сам молчит
+ensure_ws_hook() {
+  local src="$REPO_DIR/openwrt/custom.d/50-wssize.sh"
+  local dst="$ENGINE_DIR/init.d/sysv/custom.d/50-wssize.sh"
+  [ -f "$src" ] && [ -d "$(dirname "$dst")" ] || return 0
+  if ! cp -f "$src" "$dst"; then
+    echo "Не удалось скопировать 50-wssize.sh в sysv/custom.d"
+    exit 1
+  fi
 }
 
 ensure_fakes() {
@@ -1025,6 +1036,7 @@ ensure_engine
 ensure_wsuser
 ensure_links
 ensure_lua
+ensure_ws_hook
 ensure_fakes
 ensure_lists
 

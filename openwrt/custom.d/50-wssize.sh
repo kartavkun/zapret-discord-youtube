@@ -4,6 +4,33 @@
 # ct mark: 0x02000000 - SYN прошёл классификатор, 0x01000000 - SYN с window=1.
 # https://github.com/Flowseal/zapret-discord-youtube/discussions/19421
 # shortcut: только ipv4 и tcp 443, ipv6 и остальное идут стандартным перехватом.
+# iptables-вариант ловит SYN с window=1 в nat POSTROUTING и метит conntrack:
+# это позволяет держать в очереди только WS-потоки, а не весь tcp 443.
+
+z2_wssize_ipt_comp_rule()
+{
+  local f4="-p tcp --dport 443 -m connmark --mark 0x01000000/0x01000000"
+  filter_apply_ipset_target4 f4
+  echo "$(ipt_mark_filter) -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $f4 $IPSET_EXCLUDE dst -j NFQUEUE --queue-num $QNUM --queue-bypass"
+}
+
+zapret_custom_firewall()
+{
+  local add="$1"
+  local comp detect
+
+  if [ "$add" = 1 ]; then
+    [ "$NFQWS2_ENABLE" = 1 ] || return 0
+    [ "$YOUTUBE_WS_MODE" = disabled ] && return 0
+    [ "$DISABLE_IPV4" != 1 ] || return 0
+  fi
+
+  comp="$(z2_wssize_ipt_comp_rule)"
+  detect="-p tcp --dport 443 --syn -m u32 --u32 0>>22&0x3c@12&0xffff=0x1 -j CONNMARK --or-mark 0x01000000"
+
+  ipt_add_del "$add" POSTROUTING -t mangle $comp
+  ipt_add_del "$add" POSTROUTING -t nat $detect
+}
 
 z2_wssize_delete_commands()
 {

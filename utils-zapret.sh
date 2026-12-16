@@ -858,6 +858,14 @@ sync_engine_lua() {
   done
 }
 
+sync_engine_ws_hook() {
+  local src="$PROJECT_DIR/openwrt/custom.d/50-wssize.sh"
+  local dst="$ENGINE_DIR/init.d/sysv/custom.d/50-wssize.sh"
+  [ -f "$src" ] && [ -d "$(dirname "$dst")" ] || return 0
+  cp -f "$src" "$dst" ||
+    echo -e "${YELLOW}Не удалось обновить 50-wssize.sh в движке${RESET}"
+}
+
 update_project_files() {
   local current_commit
   local latest_commit
@@ -940,6 +948,7 @@ update_project_files() {
 
   # стратегии ссылаются на lua из движка, а в репе файлы обновились
   sync_engine_lua
+  sync_engine_ws_hook
 
   mkdir -p "$UPDATE_STATE_DIR"
   printf '%s\n' "$latest_commit" > "$UPDATE_STATE_DIR/current_commit"
@@ -1064,6 +1073,7 @@ rollback_project_update() {
   copy_project_tree "$backup_dir/files" || return 1
   # в бэкапе лежит корневой lua/, движок после обновления остался бы с новыми файлами
   sync_engine_lua
+  sync_engine_ws_hook
 
   if grep -q '^from_commit=' "$backup_dir/metadata" 2>/dev/null; then
     from_commit=$(sed -n 's/^from_commit=//p' "$backup_dir/metadata" | head -n 1)

@@ -17,11 +17,13 @@
   ipset,
   iptables,
   kmod,
+  nftables,
   procps,
   util-linux,
   wget,
 
   configName ? "general",
+  firewallType ? "nftables",
   gameFilter ? null,
   youtubeWs ? null,
   ipv6 ? false,
@@ -38,6 +40,9 @@
 }:
 
 let
+  firewallInputs =
+    if firewallType == "nftables" then [ nftables ] else [ iptables ipset ];
+
   tls_4pda = toString (zapret-flowseal + "/bin/tls_clienthello_4pda_to.bin");
   tls_max_ru = toString (zapret-flowseal + "/bin/tls_clienthello_max_ru.bin");
   tls_sferum = toString (zapret-flowseal + "/bin/tls_clienthello_www_sferum_ru.bin");
@@ -166,8 +171,6 @@ stdenv.mkDerivation rec {
   nativeBuildInputs = [ makeWrapper ];
 
   buildInputs = [
-    iptables
-    ipset
     coreutils
     bash
     gawk
@@ -179,7 +182,7 @@ stdenv.mkDerivation rec {
     gnugrep
     procps
     util-linux
-  ];
+  ] ++ firewallInputs;
 
   dontBuild = true;
   dontConfigure = true;
@@ -233,6 +236,10 @@ stdenv.mkDerivation rec {
     cp ${configsSrc}/lua/quic-upgrade.lua $out/opt/zapret/lua/
     cp ${configsSrc}/lua/wssize-compensate.lua $out/opt/zapret/lua/
     cp ${configsSrc}/lua/wssize-retry.lua $out/opt/zapret/lua/
+
+    # селективный хук WS, работает в nftables и iptables
+    mkdir -p $out/opt/zapret/init.d/sysv/custom.d
+    cp ${configsSrc}/openwrt/custom.d/50-wssize.sh $out/opt/zapret/init.d/sysv/custom.d/
 
     echo "Копирование hostlists..."
     mkdir -p $out/opt/zapret/hostlists
@@ -378,9 +385,14 @@ stdenv.mkDerivation rec {
     echo "Патчинг файлов для NixOS..."
 
     local utilities=(
+      ${lib.optionalString (firewallType == "iptables") ''
       'iptables:${iptables}/bin/iptables'
       'ip6tables:${iptables}/bin/ip6tables' 
       'ipset:${ipset}/bin/ipset'
+      ''}
+      ${lib.optionalString (firewallType == "nftables") ''
+      'nft:${nftables}/bin/nft'
+      ''}
       'awk:${gawk}/bin/awk'
       'curl:${curl}/bin/curl'
       'wget:${wget}/bin/wget'
@@ -456,6 +468,7 @@ stdenv.mkDerivation rec {
 
     find $out/opt/zapret/configs -type f -exec ${gnused}/bin/sed -i \
       -e 's|^#\?WS_USER=.*|WS_USER=root|g' \
+      -e 's|^FWTYPE=.*|FWTYPE=${firewallType}|g' \
       {} \;
 
     if [ -f "$out/opt/zapret/init.d/sysv/functions" ]; then
@@ -475,6 +488,8 @@ stdenv.mkDerivation rec {
     echo "Выбор конфигурации: ${configName}"
     if [ -f "$out/opt/zapret/configs/${configName}" ]; then
       cp "$out/opt/zapret/configs/${configName}" "$out/opt/zapret/config"
+      ${gnused}/bin/sed -i 's/^FWTYPE=.*/FWTYPE=${firewallType}/' \
+        "$out/opt/zapret/config"
       ${lib.optionalString ipv6 ''
         ${gnused}/bin/sed -i 's/^DISABLE_IPV6=.*/DISABLE_IPV6=0/' "$out/opt/zapret/config"
       ''}
@@ -499,12 +514,13 @@ stdenv.mkDerivation rec {
 
     makeWrapper "$out/opt/zapret/binaries/${zapretArch}/nfqws2" "$out/bin/nfqws2" \
       --prefix PATH : "${
-        lib.makeBinPath [
-          iptables
-          ipset
-          coreutils
-          procps
-        ]
+        lib.makeBinPath (
+          firewallInputs
+          ++ [
+            coreutils
+            procps
+          ]
+        )
       }"
 
     makeWrapper "$out/opt/zapret/init.d/sysv/zapret2" "$out/bin/zapret-service" \

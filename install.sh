@@ -198,15 +198,15 @@ ensure_git() {
   install_packages "$pm" git
 }
 
-# iptables и ipset нужны на старте службы: ipset-наборы портов создаются всегда
+# firewall tools по FWTYPE из конфига, по умолчанию nftables
 ensure_fw_tools() {
-  local fwtype=iptables
+  local pm fwtype=nftables
 
   # FWTYPE выбирается в параметрах после профиля, до установки службы
   if [ -f "$ZAPRET_DIR/config" ]; then
     fwtype=$(sed -n 's/^FWTYPE=//p' "$ZAPRET_DIR/config" | tail -n 1)
   fi
-  [ -n "$fwtype" ] || fwtype=iptables
+  [ -n "$fwtype" ] || fwtype=nftables
 
   if [ "$fwtype" = "nftables" ]; then
     command -v nft &>/dev/null && return 0
@@ -216,7 +216,6 @@ ensure_fw_tools() {
       return
     fi
 
-    local pm
     if ! pm=$(detect_pm); then
       echo "Не нашёл пакетный менеджер. Поставьте nftables вручную."
       return 1
@@ -231,10 +230,19 @@ ensure_fw_tools() {
 
   command -v iptables &>/dev/null && command -v ipset &>/dev/null && return 0
 
-  # на Gentoo зависимости ставит prepare_gentoo_linux
-  is_gentoo_linux && return 0
+  if is_gentoo_linux && command -v emerge &>/dev/null; then
+    local packages=()
+    command -v iptables >/dev/null 2>&1 || packages+=("net-firewall/iptables")
+    command -v ipset >/dev/null 2>&1 || packages+=("net-firewall/ipset")
+    [ ${#packages[@]} -gt 0 ] || return 0
+    echo "Для работы zapret на Gentoo нужны iptables и ipset."
+    emerge_install "${packages[@]}"
+    return
+  fi
 
-  local pm
+  # ipset на Chimera лежит в user репозитории, нужен только для iptables
+  prepare_chimera_linux
+
   if ! pm=$(detect_pm); then
     echo "Не нашёл пакетный менеджер. Поставьте iptables и ipset вручную."
     return 1
@@ -282,21 +290,6 @@ prepare_chimera_linux() {
     $ELEVATE_CMD apk add chimera-repo-user
   fi
   $ELEVATE_CMD apk update
-}
-
-prepare_gentoo_linux() {
-  is_gentoo_linux || return 0
-  command -v emerge >/dev/null 2>&1 || return 0
-
-  local packages=()
-  command -v iptables >/dev/null 2>&1 || packages+=("net-firewall/iptables")
-  command -v ipset >/dev/null 2>&1 || packages+=("net-firewall/ipset")
-
-  [ ${#packages[@]} -gt 0 ] || return 0
-
-  echo "Для работы zapret на Gentoo нужны iptables и ipset."
-  choose_gentoo_emerge_mode
-  emerge_install "${packages[@]}"
 }
 
 # --- репа со скриптами и стратегиями ---
@@ -667,9 +660,6 @@ install_service() {
     bash "$REPO_DIR/module/fixfilecontext.sh" "$ZAPRET_DIR" || echo "fixfilecontext.sh не отработал"
   fi
 
-  prepare_chimera_linux
-  prepare_gentoo_linux
-
   if ! ensure_fw_tools; then
     exit 1
   fi
@@ -947,14 +937,11 @@ run_settings() {
     return 1
   fi
 
-  # ensure_fw_tools ставит пакет по FWTYPE из конфига, поэтому сначала пробуем его,
-  # иначе выбор nftables падал бы до установки службы
-  if grep -q '^FWTYPE=nftables' "$config" && ! command -v nft >/dev/null 2>&1; then
-    if ! ensure_fw_tools || ! command -v nft >/dev/null 2>&1; then
-      cp -f "$backup" "$config"
-      echo "Для nftables нужен пакет nftables."
-      return 1
-    fi
+  # пакеты ставим сразу после выбора, чтобы смена firewall не падала на старте службы
+  if ! ensure_fw_tools; then
+    cp -f "$backup" "$config"
+    echo "Не удалось поставить пакеты для выбранного firewall."
+    return 1
   fi
 
   echo "Параметры сохранены."

@@ -29,6 +29,7 @@ let
     inherit (inputs) zapret-flowseal;
     inherit (cfg)
       configName
+      firewallType
       gameFilter
       youtubeWs
       ipv6
@@ -46,10 +47,11 @@ let
     activeGameFake = resolveFake cfg.activeGameFake;
   };
 
-  runtimeDeps = lib.attrValues {
+  firewallDeps =
+    if cfg.firewallType == "nftables" then [ pkgs.nftables ] else [ pkgs.iptables pkgs.ipset ];
+
+  runtimeDeps = firewallDeps ++ lib.attrValues {
     inherit (pkgs)
-      iptables
-      ipset
       coreutils
       gawk
       curl
@@ -141,6 +143,13 @@ in
       type = lib.types.str;
       default = "general";
       description = "Configuration name to use from strategies directory";
+    };
+
+    firewallType = lib.mkOption {
+      type = lib.types.enum [ "nftables" "iptables" ];
+      default = "nftables";
+      description = "Firewall backend (FWTYPE)";
+      example = "iptables";
     };
 
     gameFilter = lib.mkOption {
@@ -329,7 +338,8 @@ in
         in
         ''
           ${zapretInit} stop || true
-
+        ''
+        + lib.optionalString (cfg.firewallType == "iptables") ''
           ${lib.getExe' pkgs.kmod "modprobe"} xt_NFQUEUE 2>/dev/null || true
           ${lib.getExe' pkgs.kmod "modprobe"} xt_connbytes 2>/dev/null || true
           ${lib.getExe' pkgs.kmod "modprobe"} xt_multiport 2>/dev/null || true
@@ -391,13 +401,13 @@ in
       };
     };
 
-    boot.kernelModules = [
+    boot.kernelModules = lib.optionals (cfg.firewallType == "iptables") [
       "xt_NFQUEUE"
       "xt_connbytes"
       "xt_multiport"
     ];
 
-    networking.firewall.extraCommands = ''
+    networking.firewall.extraCommands = lib.optionalString (cfg.firewallType == "iptables") ''
       if ! ${lib.getExe pkgs.ipset} list nozapret >/dev/null 2>&1; then
         ${lib.getExe pkgs.ipset} create nozapret hash:net
       fi

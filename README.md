@@ -15,7 +15,7 @@
 
 ## ⚡ Установка
 
-Нужен Linux с `sudo` (или `doas`/`run0`) и любая система инициализации: systemd, OpenRC, runit, s6, dinit, sysvinit. `iptables`/`ipset` или `nftables` ставит установщик.
+Нужен Linux с `sudo` (или `doas`/`run0`) и любая система инициализации: systemd, OpenRC, runit, s6, dinit, sysvinit. По умолчанию используется `nftables`, `iptables`/`ipset` остаются выбором в меню.
 
 ### Вариант 1: одной командой
 
@@ -49,7 +49,7 @@ cd zapret-discord-youtube-*/
 3. Раскладывает `install.sh`, `utils-zapret.sh`, `strategies/`, `utils/` в `~/zapret`.
 4. Качает последний релиз zapret2 в `~/zapret/zapret2` и ставит бинарник под вашу архитектуру.
 5. Докачивает фейки и копирует списки в `~/zapret/hostlists`, пишет `~/zapret/.wsuser`.
-6. Ставит `iptables`/`ipset` или `nftables` по выбранному firewall, предлагает профиль и поднимает службу.
+6. Ставит `nftables` (по умолчанию) или `iptables`/`ipset` по выбранному firewall, предлагает профиль и поднимает службу.
 
 Всё живёт в одной папке:
 
@@ -75,11 +75,11 @@ cd zapret-discord-youtube-*/
 ### SteamDeck
 
 - всё ставится в `/home/deck`, rootfs не трогаем
-- из архива `git` не нужен, хватит `wget` или `curl`, плюс `iptables` и `ipset`
+- из архива `git` не нужен, хватит `wget` или `curl`, плюс `nftables`
 - если их нет, установщик попробует `pacman`, а на SteamOS это упадёт из-за read-only. Тогда один раз:
   ```bash
   sudo steamos-readonly disable
-  sudo pacman -S wget iptables ipset
+  sudo pacman -S wget nftables
   sudo steamos-readonly enable
   ```
 - дальше обычный запуск, служба поднимется через systemd
@@ -120,7 +120,7 @@ sed -e "/^#NFQWS2_OPT=/r strategies/general" -e "/^#NFQWS2_OPT=/d" strategies/co
 
 После выбора профиля служба перезапускается сама. `install_easy.sh` не используется, конфиг пишется прямо в `~/zapret/config`.
 
-При смене профиля меняется только блок `NFQWS2_OPT`, остальные настройки в `config` остаются как были. После выбора профиля установщик спрашивает firewall (`iptables`/`nftables`), IPv6, flow offload и интерфейсы LAN/WAN, как это делал `install_easy.sh` в zapret1. Пустой интерфейс (`NONE`/`ANY`) значит «движок ищет сам»; при `nftables` с flow offload LAN обязателен. Перед записью конфиг проверяется через `nfqws2 --dry-run`, при ошибке возвращается предыдущий.
+При смене профиля меняется только блок `NFQWS2_OPT`, остальные настройки в `config` остаются как были. После выбора профиля установщик спрашивает firewall (`nftables` по умолчанию, `iptables` для старых систем), IPv6, flow offload и интерфейсы LAN/WAN, как это делал `install_easy.sh` в zapret1. Пустой интерфейс (`NONE`/`ANY`) значит «движок ищет сам»; при `nftables` с flow offload LAN обязателен. Перед записью конфиг проверяется через `nfqws2 --dry-run`, при ошибке возвращается предыдущий.
 
 ## 🗒️ Списки адресов
 
@@ -267,6 +267,7 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
         {
           services.zapret-discord-youtube = {
             enable = true;
+            firewallType = "nftables";  # "nftables" (по умолчанию) или "iptables" для старых систем
             configName = "general (ALT)";  # Или любой конфиг из папки strategies (general, general (ALT), general (SIMPLE FAKE) и т.д.)
 
             # Game Filter: "null" (отключен), "all" (TCP+UDP), "tcp" (только TCP), "udp" (только UDP)

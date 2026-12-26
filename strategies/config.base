@@ -8,7 +8,7 @@
 WS_USER=$(cat "$ZAPRET_BASE/.wsuser" 2>/dev/null || echo root)
 
 # override firewall type : iptables,nftables,ipfw
-FWTYPE=iptables
+FWTYPE=nftables
 # nftables only : set this to 0 to use pre-nat mode. default is post-nat.
 # pre-nat mode disables some bypass techniques for forwarded traffic but allows to see client IP addresses in debug log
 #POSTNAT=0

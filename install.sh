@@ -380,7 +380,15 @@ ensure_engine() {
     done
   else
     echo "Определение последней версии zapret2..."
-    ZAPRET_VERSION=$(fetch "https://api.github.com/repos/bol-van/zapret2/releases/latest" - | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    # api может вернуть JSON в одну строку, поэтому берём именно тег после "tag_name"
+    ZAPRET_VERSION=$(fetch "https://api.github.com/repos/bol-van/zapret2/releases/latest" - |
+      grep '"tag_name"' |
+      sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' |
+      head -n 1)
+    case "$ZAPRET_VERSION" in
+      v[0-9]*) ;;
+      *) ZAPRET_VERSION="" ;;
+    esac
 
     if [ -z "$ZAPRET_VERSION" ]; then
       echo "GitHub API молчит, смотрю теги через git..."

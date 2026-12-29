@@ -50,6 +50,9 @@ with tempfile.TemporaryDirectory(prefix='zapret-test-') as tmp:
     assert config.index('NFQWS2_OPT="') < config.index('YOUTUBE_WS_FILE=')
     assert 'FWTYPE=iptables' not in config
     assert 'OPENWRT_LAN="lan guest"' in config
+    hook = target / 'init.d/openwrt/custom.d/50-wssize.sh'
+    assert hook.read_text() == (source / 'openwrt/custom.d/50-wssize.sh').read_text()
+    assert stat.S_IMODE(hook.stat().st_mode) == 0o644
     # Match the upstream service queue default and honour a router override.
     (target / 'config.router').write_text('OPENWRT_LAN="lan guest"\nQNUM=321\n')
     os.environ['EXPECTED_QNUM'] = '321'

@@ -105,6 +105,9 @@ if [ -z "${ZAPRET_TRIAL_DIR:-}" ]; then
         cp "$PROJECT_DIR/lua/$name" "$ZAPRET_DIR/lua/$name"
         chmod 644 "$ZAPRET_DIR/lua/$name"
     done
+    mkdir -p "$ZAPRET_DIR/init.d/openwrt/custom.d"
+    cp "$PROJECT_DIR/openwrt/custom.d/50-wssize.sh" "$ZAPRET_DIR/init.d/openwrt/custom.d/50-wssize.sh"
+    chmod 644 "$ZAPRET_DIR/init.d/openwrt/custom.d/50-wssize.sh"
 fi
 # Download only payloads referenced by this strategy, not every upstream asset.
 for name in $(strategy_fake_names "$strategy_file"); do

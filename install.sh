@@ -30,7 +30,9 @@ FIRST_INSTALL=0
 INSTALL_DONE=0
 
 detect_privilege_escalation() {
-  if command -v doas &>/dev/null; then
+  if [ -f /etc/os-release ] && grep -qi "secureblue" /etc/os-release && command -v run0 &>/dev/null; then
+    echo "run0"
+  elif command -v doas &>/dev/null; then
     echo "doas"
   elif command -v sudo-rs &>/dev/null; then
     echo "sudo-rs"
@@ -112,7 +114,12 @@ install_packages() {
     apt)
       $ELEVATE_CMD apt update && $ELEVATE_CMD apt install -y --no-install-recommends "$@" ;;
     apt-get)
-      $ELEVATE_CMD apt-get update && $ELEVATE_CMD apt-get install -y --no-install-recommends "$@" ;;
+      # в ALT apt-rpm не знает --no-install-recommends
+      if [ -f /etc/altlinux-release ]; then
+        $ELEVATE_CMD apt-get update && $ELEVATE_CMD apt-get install -y "$@"
+      else
+        $ELEVATE_CMD apt-get update && $ELEVATE_CMD apt-get install -y --no-install-recommends "$@"
+      fi ;;
     nala)
       $ELEVATE_CMD nala update && $ELEVATE_CMD nala install -y "$@" ;;
     yum)
@@ -201,6 +208,8 @@ ensure_git() {
 # firewall tools по FWTYPE из конфига, по умолчанию nftables
 ensure_fw_tools() {
   local pm fwtype=nftables
+  # у обычного пользователя в PATH может не быть sbin (ALT)
+  PATH="$PATH:/usr/sbin:/sbin"
 
   # FWTYPE выбирается в параметрах после профиля, до установки службы
   if [ -f "$ZAPRET_DIR/config" ]; then
@@ -264,8 +273,10 @@ is_selinux_active() {
   fi
 
   if [ -d /sys/fs/selinux ] && [ -e /sys/fs/selinux/enforce ]; then
-    val=$(cat /sys/fs/selinux/enforce 2>/dev/null)
-    [[ "$val" == "1" || "$val" == "0" ]]
+    # selinuxfs бывает смонтирован и при выключенном SELinux, тогда attr/current = kernel
+    local cur
+    cur=$(tr -d '\0' < /proc/self/attr/current 2>/dev/null)
+    [ -n "$cur" ] && [ "$cur" != "kernel" ]
     return
   fi
 
@@ -278,6 +289,24 @@ is_chimera_linux() {
 
 is_gentoo_linux() {
   [ -f "/etc/os-release" ] && grep -Eq '^ID="?gentoo"?$' /etc/os-release
+}
+
+ensure_tcp_timestamps() {
+  local current
+  current=$(cat /proc/sys/net/ipv4/tcp_timestamps 2>/dev/null)
+  if [ "$current" != "0" ]; then
+    return 0
+  fi
+  echo "tcp_timestamps выключены, включаю для стратегий zapret..."
+  # ALT применяет /etc/net/sysctl.conf после systemd-sysctl и перебивает sysctl.d
+  $ELEVATE_CMD sh -c '
+    echo "net.ipv4.tcp_timestamps = 1" > /etc/sysctl.d/90-zapret-tcp-timestamps.conf
+    if [ -f /etc/net/sysctl.conf ]; then
+      sed -i "s/^net\.ipv4\.tcp_timestamps[[:space:]]*=.*/net.ipv4.tcp_timestamps = 1/" /etc/net/sysctl.conf
+      grep -q "^net\.ipv4\.tcp_timestamps[[:space:]]*=" /etc/net/sysctl.conf || echo "net.ipv4.tcp_timestamps = 1" >> /etc/net/sysctl.conf
+    fi
+    echo 1 > /proc/sys/net/ipv4/tcp_timestamps
+  ' || echo "Не удалось включить tcp_timestamps, стратегии с tcp_ts могут не работать"
 }
 
 prepare_chimera_linux() {
@@ -306,7 +335,7 @@ sync_port() {
   echo "Раскладываю скрипты в $ZAPRET_DIR..."
   mkdir -p "$ZAPRET_DIR"
   rm -rf "$ZAPRET_DIR/strategies" "$ZAPRET_DIR/utils" "$ZAPRET_DIR/module" "$ZAPRET_DIR/nixos"
-  for item in install.sh utils-zapret.sh strategies module utils lua flake.nix flake.lock nixos openwrt; do
+  for item in install.sh utils-zapret.sh VERSION strategies module utils lua flake.nix flake.lock nixos openwrt; do
     [ -e "$src/$item" ] || continue
     cp -a "$src/$item" "$ZAPRET_DIR/"
   done
@@ -544,6 +573,10 @@ install_systemd_service() {
     rm -f "$tmp"
     return 1
   fi
+  # на Secureblue SELinux не даёт systemd запускать скрипт из home напрямую, идём через /bin/sh
+  if [ -f /etc/os-release ] && grep -qi "secureblue" /etc/os-release; then
+    sed -i -e 's|^ExecStart=|ExecStart=/bin/sh |' -e 's|^ExecStop=|ExecStop=/bin/sh |' "$tmp"
+  fi
   # старую службу гасим пока unit ещё прежний, иначе zapret1 останется висеть
   $ELEVATE_CMD systemctl stop zapret 2>/dev/null || true
   $ELEVATE_CMD cp "$tmp" /etc/systemd/system/zapret.service
@@ -668,6 +701,8 @@ install_service() {
     bash "$REPO_DIR/module/fixfilecontext.sh" "$ZAPRET_DIR" || echo "fixfilecontext.sh не отработал"
   fi
 
+  ensure_tcp_timestamps
+
   if ! ensure_fw_tools; then
     exit 1
   fi
@@ -696,15 +731,33 @@ install_service() {
     install_dinit_service
   elif [ "$INIT_SYSTEM" = init ]; then
     echo "Служба через sysvinit..."
-    $ELEVATE_CMD service zapret stop 2>/dev/null || true
-    $ELEVATE_CMD ln -sf "$ENGINE_DIR/init.d/sysv/zapret2" /etc/init.d/zapret
-    if command -v update-rc.d >/dev/null 2>&1; then
-      $ELEVATE_CMD update-rc.d zapret defaults
-    elif command -v chkconfig >/dev/null 2>&1; then
-      $ELEVATE_CMD chkconfig --add zapret
-      $ELEVATE_CMD chkconfig zapret on
+    if [ -f /etc/slackware-version ]; then
+      $ELEVATE_CMD /etc/rc.d/rc.zapret stop 2>/dev/null || true
+      $ELEVATE_CMD ln -sf "$ENGINE_DIR/init.d/sysv/zapret2" /etc/rc.d/rc.zapret
+      $ELEVATE_CMD sh -c '
+        if ! grep -q "/etc/rc.d/rc.zapret" /etc/rc.d/rc.local 2>/dev/null; then
+          printf "\n# zapret\n[ -x /etc/rc.d/rc.zapret ] && /etc/rc.d/rc.zapret start\n" >> /etc/rc.d/rc.local
+        fi
+        if [ ! -f /etc/rc.d/rc.local_shutdown ]; then
+          printf "#!/bin/sh\n" > /etc/rc.d/rc.local_shutdown
+          chmod 755 /etc/rc.d/rc.local_shutdown
+        fi
+        if ! grep -q "/etc/rc.d/rc.zapret" /etc/rc.d/rc.local_shutdown; then
+          printf "# zapret\n[ -x /etc/rc.d/rc.zapret ] && /etc/rc.d/rc.zapret stop\n" >> /etc/rc.d/rc.local_shutdown
+        fi
+      '
+      $ELEVATE_CMD /etc/rc.d/rc.zapret start
+    else
+      $ELEVATE_CMD service zapret stop 2>/dev/null || true
+      $ELEVATE_CMD ln -sf "$ENGINE_DIR/init.d/sysv/zapret2" /etc/init.d/zapret
+      if command -v update-rc.d >/dev/null 2>&1; then
+        $ELEVATE_CMD update-rc.d zapret defaults
+      elif command -v chkconfig >/dev/null 2>&1; then
+        $ELEVATE_CMD chkconfig --add zapret
+        $ELEVATE_CMD chkconfig zapret on
+      fi
+      $ELEVATE_CMD service zapret start
     fi
-    $ELEVATE_CMD service zapret start
   else
     echo "Неизвестная система инициализации ($INIT_SYSTEM)."
     echo "Запускайте вручную: sudo $ENGINE_DIR/init.d/sysv/zapret2 start"

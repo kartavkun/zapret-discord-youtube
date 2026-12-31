@@ -17,6 +17,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: проверка версии
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          [ "$version" = "$GITHUB_REF_NAME" ] || {
+            echo "VERSION=$version, тег $GITHUB_REF_NAME"
+            exit 1
+          }
+
       - name: проверка и архив
         env:
           NAME: zapret-discord-youtube-${{ github.ref_name }}

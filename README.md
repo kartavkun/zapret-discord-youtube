@@ -231,9 +231,6 @@ rm -rf ~/zapret
 
 ## ❄️ Для пользователей NixOS
 
-> [!WARNING]
-> Модуль и flake переехали на zapret2 (`nfqws2`). `nix build` проверен в контейнере, живой `nixos-rebuild switch` ещё не гоняли. Если сборка падает - пришлите вывод в issue.
-
 > [!IMPORTANT]
 > Каждая конфигурация NixOS уникальна, поэтому пример ниже нужно адаптировать под вашу систему. Используйте его только как ориентир.
 
@@ -374,24 +371,24 @@ zapret-discord-youtube.nixosModules.default
 | ![CachyOS](https://img.shields.io/badge/CachyOS-00AEEF?logo=linux&logoColor=white) | systemd | ✅ проверено |
 | ![Artix Linux](https://img.shields.io/badge/Artix_Linux-10A0CC?logo=artix-linux&logoColor=white) | OpenRC / runit / s6 / dinit | 🧪 ждёт проверки |
 | ![Void Linux](https://img.shields.io/badge/Void_Linux-478061?logo=void-linux&logoColor=white) | runit | 🧪 ждёт проверки |
-| ![Slackware](https://img.shields.io/badge/Slackware-4B0062?logo=slackware&logoColor=white) | sysvinit | 🧪 ждёт проверки |
+| ![Slackware](https://img.shields.io/badge/Slackware-4B0062?logo=slackware&logoColor=white) | sysvinit | ✅ проверено |
 | ![Alpine Linux](https://img.shields.io/badge/Alpine_Linux-0D597F?logo=alpine-linux&logoColor=white) | OpenRC | 🧪 ждёт проверки |
 | ![Gentoo](https://img.shields.io/badge/Gentoo-54487A?logo=gentoo&logoColor=white) | OpenRC | 🧪 ждёт проверки |
 | ![Solus](https://img.shields.io/badge/Solus-5294E2?logo=solus&logoColor=white) | systemd | 🧪 ждёт проверки |
-| ![ALT Linux](https://img.shields.io/badge/ALT_Linux-0066CC?logo=linux&logoColor=white) | systemd | 🧪 ждёт проверки |
-| ![Ximper Linux](https://img.shields.io/badge/Ximper_Linux-FF6600?logo=linux&logoColor=white) | systemd | 🧪 ждёт проверки |
+| ![ALT Linux](https://img.shields.io/badge/ALT_Linux-0066CC?logo=linux&logoColor=white) | systemd | ✅ проверено |
+| ![Ximper Linux](https://img.shields.io/badge/Ximper_Linux-FF6600?logo=linux&logoColor=white) | systemd | ✅ проверено |
 | ![AntiX Linux](https://img.shields.io/badge/AntiX_Linux-0078D7?logo=debian&logoColor=white) | sysvinit / runit | 🧪 ждёт проверки |
 | ![Ubuntu](https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=white) | systemd | 🧪 ждёт проверки |
 | ![Kubuntu](https://img.shields.io/badge/Kubuntu-0079C1?logo=kubuntu&logoColor=white) | systemd | 🧪 ждёт проверки |
 | ![Pop!_OS](https://img.shields.io/badge/Pop!_OS-48B9C7?logo=popos&logoColor=white) | systemd | 🧪 ждёт проверки |
 | ![Fedora](https://img.shields.io/badge/Fedora-blue?logo=Fedora&logoColor=white) | systemd | 🧪 ждёт проверки |
-| ![Fedora Silverblue](https://img.shields.io/badge/Fedora_Silverblue-51A2DA?logo=Fedora&logoColor=white) | systemd, immutable | 🧪 ждёт проверки |
-| ![Secureblue](https://img.shields.io/badge/Secureblue-4B0082?logo=Fedora&logoColor=white) | systemd, immutable, SELinux | 🧪 ждёт проверки |
-| ![Bazzite](https://img.shields.io/badge/Bazzite-8A2BE2) | systemd, immutable | 🧪 ждёт проверки |
+| ![Fedora Silverblue](https://img.shields.io/badge/Fedora_Silverblue-51A2DA?logo=Fedora&logoColor=white) | systemd, immutable | ✅ проверено |
+| ![Secureblue](https://img.shields.io/badge/Secureblue-4B0082?logo=Fedora&logoColor=white) | systemd, immutable, SELinux | ✅ проверено |
+| ![Bazzite](https://img.shields.io/badge/Bazzite-8A2BE2) | systemd, immutable | ✅ проверено |
 | ![SteamOS](https://img.shields.io/badge/SteamOS-1A9FFF?logo=steam&logoColor=white) | systemd, immutable | 🧪 ждёт проверки |
 | ![openSUSE](https://img.shields.io/badge/openSUSE-73BA25?logo=opensuse&logoColor=white) | systemd | 🧪 ждёт проверки |
-| ![NixOS](https://img.shields.io/badge/NixOS-5277C3?logo=nixos&logoColor=white) | flake | 🧪 ждёт проверки |
-| ![Chimera Linux](https://img.shields.io/badge/Chimera_Linux-EF2D5E?logo=linux&logoColor=white) | dinit | 🧪 ждёт проверки |
+| ![NixOS](https://img.shields.io/badge/NixOS-5277C3?logo=nixos&logoColor=white) | flake | ✅ проверено |
+| ![Chimera Linux](https://img.shields.io/badge/Chimera_Linux-EF2D5E?logo=linux&logoColor=white) | dinit | ✅ проверено |
 
 Установщик умеет systemd, OpenRC, runit, s6, dinit и sysvinit. На Chimera отдельно подключается `chimera-repo-user`, без него нет `ipset`.
 

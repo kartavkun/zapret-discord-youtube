@@ -59,7 +59,7 @@ if echo "$listing" | grep -q "^$name/\.github/"; then
   exit 1
 fi
 
-for good in install.sh README.md LICENSE.txt strategies/config.base \
+for good in install.sh utils-zapret.sh VERSION README.md LICENSE.txt strategies/config.base \
             lua/quic-upgrade.lua lua/wssize-compensate.lua lua/wssize-retry.lua hostlists/list-general.txt \
             module/zapret.service utils/test-zapret.lua; do
   echo "$listing" | grep -qx "$name/$good" || { echo "нет в архиве: $good"; exit 1; }

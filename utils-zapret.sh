@@ -29,7 +29,9 @@ SELECTED_BACKUP_DIR=""
 
 # Функция для определения доступной утилиты повышения привилегий
 detect_privilege_escalation() {
-  if command -v doas &>/dev/null; then
+  if [ -f /etc/os-release ] && grep -qi "secureblue" /etc/os-release && command -v run0 &>/dev/null; then
+    echo "run0"
+  elif command -v doas &>/dev/null; then
     echo "doas"
   elif command -v sudo-rs &>/dev/null; then
     echo "sudo-rs"
@@ -738,6 +740,22 @@ download_file() {
   fi
 }
 
+get_project_version() {
+  local version
+
+  if command -v git >/dev/null 2>&1 && [ -d "$PROJECT_DIR/.git" ]; then
+    version=$(git -C "$PROJECT_DIR" describe --tags --always 2>/dev/null)
+    [ -n "$version" ] && { echo "$version"; return; }
+  fi
+
+  if [ -f "$PROJECT_DIR/VERSION" ]; then
+    version=$(head -n 1 "$PROJECT_DIR/VERSION" 2>/dev/null | tr -d '[:space:]')
+    [ -n "$version" ] && { echo "$version"; return; }
+  fi
+
+  echo "unknown"
+}
+
 get_current_project_commit() {
   if [ -f "$UPDATE_STATE_DIR/current_commit" ]; then
     head -n 1 "$UPDATE_STATE_DIR/current_commit"
@@ -1299,6 +1317,7 @@ fi
 while true; do
   clear
   echo "МЕНЕДЖЕР ZAPRET"
+  echo "Версия: $(get_project_version)"
   echo "----------------------------------------"
   echo
   echo ":: СОСТОЯНИЕ"

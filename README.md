@@ -394,7 +394,7 @@ zapret-discord-youtube.nixosModules.default
 
 ## ❓ Решение проблем
 
-1. **Права** - `install.sh` запускается от пользователя, root просит сам через `sudo`
+1. **Права** - `install.sh` запускается от пользователя, root просит сам через `sudo`. Если всё же нужно от root, добавьте флаг `--allow-root` (`bash install.sh --allow-root` или `bash <(curl -fsSL https://raw.githubusercontent.com/kartavkun/zapret-discord-youtube/main/install.sh) --allow-root`): файлы уйдут в `/root/zapret`, служба будет работать от root, возможные проблемы с правами, SELinux, обновлениями и службой остаются на вас
 2. **Discord висит на подключении** - `utils-zapret.sh`, пункт 5 (обновить hosts)
 3. **Обход не работает** - попробуйте другой профиль, обновите IPSet, проверьте режим `loaded`, прогоните тесты
 4. **Служба не поднимается** - `journalctl -u zapret -n 50 --no-pager`, там видно ошибки Lua и nfqws2

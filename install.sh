@@ -1,7 +1,12 @@
 #!/bin/bash
 # ставит zapret2 в ~/zapret: движок, профиль и служба
-# запуск: ./install.sh или bash <(wget -qO- .../install.sh)
+# запуск: ./install.sh [--allow-root] или bash <(wget -qO- .../install.sh)
 # повторный запуск меняет только профиль, движок и фейки не качает
+
+ALLOW_ROOT=0
+for arg in "$@"; do
+  [ "$arg" = "--allow-root" ] && ALLOW_ROOT=1
+done
 
 REPO_URL="${REPO_URL:-https://github.com/kartavkun/zapret-discord-youtube.git}"
 # движок и списки, правятся без root
@@ -45,25 +50,32 @@ detect_privilege_escalation() {
   fi
 }
 
-ELEVATE_CMD=$(detect_privilege_escalation)
-
-if [ -z "$ELEVATE_CMD" ]; then
-  echo "Не найдены sudo, sudo-rs, doas или run0. Без них службу не поднять."
-  exit 1
-fi
-
-# от root $HOME уедет в /root, и половина путей будет не та
-if [ "$(id -u)" -eq 0 ]; then
-  echo "Запускайте от своего пользователя, root попросит сам."
-  exit 1
-fi
-
 # нужен настоящий tty для меню и ввода пароля
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   if [ -e /dev/tty ]; then
     exec </dev/tty >/dev/tty 2>&1
   else
     echo "Нет tty, установщик интерактивный."
+    exit 1
+  fi
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+  echo
+  echo "ВНИМАНИЕ: установка от root не рекомендуется и не тестировалась."
+  echo "Файлы будут лежать в $ZAPRET_DIR, служба запустится от root."
+  echo "Если что-то сломается из-за прав, SELinux, обновлений или самой службы,"
+  echo "это остаётся на вас."
+  if [ "$ALLOW_ROOT" -ne 1 ]; then
+    echo "Если всё равно нужно, добавьте флаг --allow-root при запуске установщика."
+    exit 1
+  fi
+  ELEVATE_CMD=""
+  echo
+else
+  ELEVATE_CMD=$(detect_privilege_escalation)
+  if [ -z "$ELEVATE_CMD" ]; then
+    echo "Не найдены sudo, sudo-rs, doas или run0. Без них службу не поднять."
     exit 1
   fi
 fi

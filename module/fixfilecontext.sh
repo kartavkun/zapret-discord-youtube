@@ -23,7 +23,11 @@ detect_privilege_escalation() {
 }
 
 # Используем ту же команду повышения прав, что и в install.sh
-ELEVATE_CMD="${ELEVATE_CMD:-$(detect_privilege_escalation)}"
+if [ "$(id -u)" -eq 0 ]; then
+  ELEVATE_CMD=""
+else
+  ELEVATE_CMD="${ELEVATE_CMD:-$(detect_privilege_escalation)}"
+fi
 
 # первым аргументом приходит ZAPRET_DIR (обычно ~/zapret)
 ZAPRET_DIR="${1:-${ZAPRET_DIR:-$HOME/zapret}}"

@@ -153,11 +153,11 @@ in
 
 stdenv.mkDerivation rec {
   pname = "zapret-discord-youtube";
-  version = "1.0.8";
+  version = "1.0.9";
 
   src = fetchurl {
     url = "https://github.com/bol-van/zapret2/releases/download/v${version}/zapret2-v${version}.tar.gz";
-    hash = "sha256-+9LDmUHupDbc5d9KtR/RkWPzHWtrSRMRlUAMxVL+d/8=";
+    hash = "sha256-ABROOPGa0aguVnExD8+FTwonp686F+IDiwJzNuuMqsY=";
   };
 
   # бинарники в релизе разложены по архитектурам

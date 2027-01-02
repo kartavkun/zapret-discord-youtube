@@ -6,6 +6,66 @@ const test = require('node:test');
 const source = readFileSync(path.join(__dirname,
     '../openwrt/luci/root/www/luci-static/resources/view/zapret-configs.js'), 'utf8');
 
+test('client selection shows the addresses and keeps only browser checks', () => {
+    const E = (tag, attrs, children) => ({
+        children, replaceChildren(...items) { this.children = items; }
+    });
+    const view = new Function('view', 'rpc', 'E', 'L', source)(
+        { extend: definition => definition }, { declare: () => {} }, E, { hasViewPermission: () => true }
+    );
+    const status = { installed: true, running: true, strategy: 'general', strategies: ['general'] };
+    view.render(status);
+    assert.match(JSON.stringify(view.panel), /Проверить все стратегии на роутере/);
+    view.update({ ...status, clients: '192.168.1.10' });
+    const panel = JSON.stringify(view.panel);
+    assert.ok(panel.includes('192.168.1.10'));
+    assert.doesNotMatch(panel, /Проверить все стратегии на роутере/);
+    assert.match(panel, /Проверить все стратегии из браузера/);
+});
+
+test('device picker keeps offline addresses, validates selections and can return to all devices', async () => {
+    const nodes = [];
+    const E = (tag, attrs, children) => {
+        const node = { tag, value: '', ...attrs, children, focus() {} };
+        nodes.push(node);
+        return node;
+    };
+    const calls = [];
+    const rpc = { declare: ({ method }) => async (...args) => {
+        if (method === 'getHostHints') return { mac: { name: 'Laptop', ipaddrs: ['192.168.1.10'] } };
+        if (method === 'status') return { strategy: 'general', game: 'off', clients: '192.168.1.20' };
+        calls.push([method, ...args]);
+    } };
+    const validation = { parseIPv4: ip => require('node:net').isIPv4(ip) ? ip.split('.').map(Number) : null };
+    const view = new Function('view', 'rpc', 'ui', 'E', 'validation', source)(
+        { extend: definition => definition }, rpc, { addNotification() {} }, E, validation
+    );
+    view.run = request => request();
+    view.settings(await view.load());
+    const [laptop, offline] = nodes.filter(node => node.type === 'checkbox');
+    const scope = nodes.find(node => node.id === 'zapret-scope');
+    const manual = nodes.find(node => node.type === 'text');
+    const apply = nodes.find(node => node.tag === 'button').click;
+    assert.equal(scope.value, 'selected');
+    assert.equal(offline.checked, true);
+    assert.equal(laptop.checked, false);
+    offline.checked = false;
+    await apply();
+    manual.value = 'all';
+    await apply();
+    assert.equal(calls.length, 0);
+    laptop.checked = true;
+    manual.value = '192.168.1.10, 192.168.1.30';
+    await apply();
+    scope.value = 'all';
+    scope.change();
+    await apply();
+    assert.deepEqual(calls, [
+        ['apply', 'general', 'off', '192.168.1.10 192.168.1.30'],
+        ['apply', 'general', 'off', 'all']
+    ]);
+});
+
 test('strategy test runs browser requests and reports success, failure and timeout', async () => {
     const requests = [];
     const scheduled = new Map();

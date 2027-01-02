@@ -69,6 +69,8 @@ NFQWS2_ENABLE=1
 # redirect outgoing traffic with connbytes limiter applied in both directions.
 NFQWS2_PORTS_TCP=80,443,2053,2083,2087,2096,8443
 NFQWS2_PORTS_UDP=443,19294-19344,50000-50100
+GAME_FILTER_TCP="12"
+GAME_FILTER_UDP="12"
 if [ -f "$ZAPRET_BASE/hostlists/.game_filter.enabled" ]; then
     GAME_FILTER_MODE=$(cat "$ZAPRET_BASE/hostlists/.game_filter.enabled" 2>/dev/null)
     case "$GAME_FILTER_MODE" in
@@ -79,9 +81,6 @@ if [ -f "$ZAPRET_BASE/hostlists/.game_filter.enabled" ]; then
     esac
     [ "$GAME_FILTER_TCP" = "12" ] || NFQWS2_PORTS_TCP="$NFQWS2_PORTS_TCP,$GAME_FILTER_TCP"
     [ "$GAME_FILTER_UDP" = "12" ] || NFQWS2_PORTS_UDP="$NFQWS2_PORTS_UDP,$GAME_FILTER_UDP"
-else
-    GAME_FILTER_TCP="12"
-    GAME_FILTER_UDP="12"
 fi
 
 # PKT_OUT means connbytes dir original

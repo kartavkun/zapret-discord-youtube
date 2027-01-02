@@ -2,10 +2,12 @@
 'require view';
 'require rpc';
 'require ui';
+'require validation';
 
 const getStatus = rpc.declare({ object: 'zapret-configs', method: 'status', reject: true });
+const getHosts = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 const applyPreset = rpc.declare({
-	object: 'zapret-configs', method: 'apply', params: ['strategy', 'game'], reject: true
+	object: 'zapret-configs', method: 'apply', params: ['strategy', 'game', 'clients'], reject: true
 });
 const controlService = rpc.declare({
 	object: 'zapret-configs', method: 'service', params: ['action'], reject: true
@@ -62,7 +64,11 @@ return view.extend({
 	handleSaveApply: null,
 	handleReset: null,
 
-	load: getStatus,
+	load: async function() {
+		const [status, hosts] = await Promise.all([getStatus(), getHosts().catch(() => ({}))]);
+		this.hosts = hosts;
+		return status;
+	},
 
 	render: function(status) {
 		this.panel = E('div');
@@ -81,6 +87,8 @@ return view.extend({
 				status.running ? 'Служба запущена. ' : 'Служба остановлена. ',
 				status.enabled ? 'Автозапуск включён.' : 'Автозапуск выключен.'
 			]));
+			if (status.clients)
+				content.push(E('p', {}, [`Zapret обрабатывает только IPv4 этих устройств — ${status.clients}. Запускайте проверку с одного из них.`]));
 			if (status.scanning) {
 				content.push(E('p', { class: 'spinning' }, [status.scan_progress ? `Перебор на роутере · ${status.scan_progress}` : 'Идёт перебор стратегий.']));
 				window.setTimeout(() => this.refresh(), 3000);
@@ -96,11 +104,11 @@ return view.extend({
 					]));
 				if (status.running && status.strategy) {
 					content.push(this.strategyTest(status.strategy));
-					if (L.hasViewPermission())
-						content.push(
-							button('Проверить все стратегии на роутере', () => this.run(runRouterScan), true),
-							this.strategyScan(status.strategies || [])
-						);
+					if (L.hasViewPermission()) {
+						if (!status.clients)
+							content.push(button('Проверить все стратегии на роутере', () => this.run(runRouterScan), true));
+						content.push(this.strategyScan(status.strategies || []));
+					}
 				}
 				if (status.code != null) {
 					content.push(E('p', { class: status.code ? 'alert-message error' : 'alert-message success' }, [
@@ -125,6 +133,39 @@ return view.extend({
 			Object.keys(modes).map(key => E('option', { value: key }, [modes[key]])));
 		game.value = status.game;
 
+		const selected = new Set((status.clients || '').split(/[,\s]+/).filter(Boolean));
+		const devices = new Map();
+		for (const [mac, host] of Object.entries(this.hosts || {}))
+			for (const ip of host.ipaddrs || [])
+				devices.set(ip, host.name || mac);
+		for (const ip of selected)
+			if (!devices.has(ip))
+				devices.set(ip, '');
+
+		const checks = [];
+		const manual = E('input', {
+			type: 'text', class: 'cbi-input-text', placeholder: '192.168.1.10 192.168.1.20',
+			'aria-label': 'Другие IPv4-адреса через пробел'
+		});
+		const list = E('div', {}, [
+			E('div', { style: 'max-height: 15em; overflow-y: auto' }, Array.from(devices, ([ip, name]) => {
+				const check = E('input', { type: 'checkbox', value: ip });
+				check.checked = selected.has(ip);
+				checks.push(check);
+				return E('label', { style: 'display: block' }, [check, name ? ` ${name} (${ip})` : ` ${ip}`]);
+			})),
+			E('label', { style: 'display: block' }, ['Другие IPv4-адреса через пробел ', manual]),
+			E('div', { class: 'cbi-value-description' }, ['Закрепите адреса в DHCP. IPv6 будет идти мимо Zapret.'])
+		]);
+		const scope = E('select', { id: 'zapret-scope', class: 'cbi-input-select',
+			change: () => { list.hidden = scope.value === 'all'; }
+		}, [
+			E('option', { value: 'all' }, ['Все устройства']),
+			E('option', { value: 'selected' }, ['Только выбранные'])
+		]);
+		scope.value = selected.size ? 'selected' : 'all';
+		list.hidden = !selected.size;
+
 		return E('div', { class: 'cbi-section' }, [
 			E('div', { class: 'cbi-value' }, [
 				E('label', { class: 'cbi-value-title', for: strategy.id }, ['Стратегия']),
@@ -134,12 +175,29 @@ return view.extend({
 				E('label', { class: 'cbi-value-title', for: game.id }, ['GameFilter']),
 				E('div', { class: 'cbi-value-field' }, [game])
 			]),
+			E('div', { class: 'cbi-value' }, [
+				E('label', { class: 'cbi-value-title', for: scope.id }, ['Устройства']),
+				E('div', { class: 'cbi-value-field' }, [scope, list])
+			]),
 			button('Применить', () => {
 				if (!strategy.value) {
 					strategy.reportValidity();
 					return;
 				}
-				return this.run(() => applyPreset(strategy.value, game.value));
+				let clients = '';
+				if (scope.value === 'selected') {
+					const ips = new Set(checks.filter(check => check.checked).map(check => check.value));
+					for (const ip of manual.value.split(/[,\s]+/).filter(Boolean))
+						ips.add(ip);
+					if (!ips.size || Array.from(ips).some(ip => validation.parseIPv4(ip)?.join('.') !== ip)) {
+						manual.focus();
+						return ui.addNotification(null, E('p', {}, ['Выберите устройство или укажите корректные IPv4-адреса.']));
+					}
+					if (ips.size !== selected.size || Array.from(ips).some(ip => !selected.has(ip)))
+						clients = Array.from(ips).join(' ');
+				} else if (selected.size)
+					clients = 'all';
+				return this.run(() => applyPreset(strategy.value, game.value, clients));
 			}, true)
 		]);
 	},
@@ -226,7 +284,7 @@ return view.extend({
 					try {
 						const restored = await this.waitForScanJob(await endScan(token));
 						if (restored.code !== 0)
-							throw new Error('Не удалось восстановить исходную стратегию сразу. Роутер повторит попытку.');
+							throw new Error(restored.output || 'Не удалось восстановить исходную стратегию. Проверьте состояние службы.');
 					} catch (error) {
 						failure = failure ? `${failure} ${error.message}` : error.message;
 					}
@@ -240,7 +298,7 @@ return view.extend({
 		return E('div', { class: 'cbi-section' }, [
 			E('h3', {}, ['Проверка с устройства']),
 			E('p', {}, [
-				'Запускайте с клиента без VPN, TUN и прокси. Временно переключает стратегии для всей сети. ',
+				'Запускайте с клиента без VPN, TUN и прокси. Проверка временно меняет стратегию для всех устройств с Zapret. ',
 				'Браузер может переиспользовать соединения. После теста роутер возвращает исходную стратегию.'
 			]),
 			begin, ' ', cancel, output

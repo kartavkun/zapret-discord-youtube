@@ -2,6 +2,7 @@
 PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ZAPRET_DIR=${ZAPRET_DIR:-/opt/zapret2}
 SERVICE=/etc/init.d/zapret2
+ZAPRET_STATE=/var/run/zapret-configs
 fail() { echo "Ошибка: $*" >&2; exit 1; }
 require_router() {
     [ -f /etc/openwrt_release ] || fail "нужен OpenWrt"
@@ -47,9 +48,91 @@ current_strategy() {
 
 # Serialize settings changes from SSH and LuCI when flock is available.
 lock_config() {
-    command -v flock >/dev/null 2>&1 || return 0
-    exec 8>"$ZAPRET_DIR/.configure.lock"
-    flock -xn 8 || fail "подождите завершения другой операции zapret"
+    if command -v flock >/dev/null 2>&1; then
+        if [ "${ZAPRET_CONFIG_LOCKED:-}" != 1 ]; then
+            (umask 077; mkdir -p "$ZAPRET_STATE")
+            exec 8>"$ZAPRET_STATE/config.lock"
+        fi
+        flock -xn 8 || fail "подождите завершения другой операции zapret"
+        export ZAPRET_CONFIG_LOCKED=1
+    fi
+    [ ! -f "$ZAPRET_STATE/scan/token" ] ||
+        [ "${1:-}" = "$ZAPRET_STATE/scan" ] || fail 'дождитесь окончания перебора стратегий'
+    recover_config
+}
+
+restart_service() {
+    "$SERVICE" restart 8>&- && "$SERVICE" running 8>&-
+}
+
+restart_current_config() {
+    if [ -f "$ZAPRET_DIR/config" ]; then
+        restart_service
+    else
+        "$SERVICE" stop 8>&-
+    fi
+}
+
+rollback_config_files() (
+    failed=
+    while IFS= read -r record; do
+        path=${record#?}
+        case "$record" in
+            +*)
+                previous=$1/previous/$path
+                # An earlier recovery may already have moved this backup back.
+                if [ -e "$previous" ] || [ -L "$previous" ]; then
+                    mv -f "$previous" "$ZAPRET_DIR/$path" || failed=1
+                fi;;
+            -*) rm -f "$ZAPRET_DIR/$path" || failed=1;;
+        esac
+    done <"$1/changes"
+    [ -z "$failed" ]
+)
+
+recover_config() {
+    for interrupted in "$ZAPRET_DIR"/.configure.*; do
+        [ -f "$interrupted/changes" ] || continue
+        if [ ! -f "$interrupted/committed" ]; then
+            if [ "${ZAPRET_CONFIG_LOCKED:-}" != 1 ]; then
+                IFS= read -r owner <"$interrupted/owner" || fail "не удалось прочитать журнал: $interrupted"
+                if kill -0 "$owner" 2>/dev/null; then
+                    fail 'подождите завершения другой операции zapret'
+                fi
+            fi
+            rollback_config_files "$interrupted" || fail "ошибка восстановления файлов: $interrupted"
+            if [ -f "$interrupted/activate" ] && ! restart_current_config; then
+                echo 'Файлы восстановлены, но перезапуск службы не удался.' >&2
+            fi
+            echo 'Восстановлены файлы после прерванной смены стратегии.' >&2
+        fi
+        rm -f "$interrupted/changes" && rm -rf "$interrupted" || fail "не удалось удалить журнал: $interrupted"
+    done
+    return 0
+}
+
+restore_live_config() {
+    if [ -f "$1" ]; then
+        mv "$1" "$ZAPRET_DIR/config" && restart_service
+    else
+        rm -f "$ZAPRET_DIR/config" && "$SERVICE" stop 8>&-
+    fi
+}
+
+write_game_mode() {
+    if [ "$1" = off ]; then
+        rm -f "$2"
+    else
+        printf '%s\n' "$1" >"$3/game.next" && mv "$3/game.next" "$2"
+    fi
+}
+
+restore_game_mode() {
+    if [ -f "$2/game.previous" ]; then
+        mv "$2/game.previous" "$1"
+    else
+        rm -f "$1"
+    fi
 }
 
 strategy_fake_names() {

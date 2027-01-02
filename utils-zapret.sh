@@ -20,34 +20,47 @@ case "$1" in
         ;;
     log) logread -e zapret; exit;;
     restore)
-        [ -f "$ZAPRET_DIR/config.backup" ] || fail "нет config.backup"
         lock_config
+        [ -f "$ZAPRET_DIR/config.backup" ] || fail "нет config.backup"
         work=$(mktemp -d "$ZAPRET_DIR/.restore.XXXXXX")
         trap 'rm -rf "$work"' EXIT
         [ ! -f "$ZAPRET_DIR/config" ] || cp -p "$ZAPRET_DIR/config" "$work/original"
         cp -p "$ZAPRET_DIR/config.backup" "$work/config"
-        mv "$work/config" "$ZAPRET_DIR/config"
-        if ! "$SERVICE" restart 8>&-; then
-            if [ -f "$work/original" ]; then
-                mv "$work/original" "$ZAPRET_DIR/config"
-                "$SERVICE" restart 8>&- || true
+        cleanup_restore() {
+            trap '' HUP INT TERM
+            if restore_live_config "$work/original"; then
+                rm -rf "$work"
             else
-                rm -f "$ZAPRET_DIR/config"
-                "$SERVICE" stop 8>&- || true
+                echo "Ошибка отката, рабочая папка сохранена: $work" >&2
             fi
-            fail "не удалось запустить службу с резервной конфигурацией"
-        fi
+        }
+        trap cleanup_restore EXIT
+        trap 'exit 1' HUP INT TERM
+        mv "$work/config" "$ZAPRET_DIR/config"
+        restart_service || fail "не удалось запустить службу с резервной конфигурацией"
+        trap 'rm -rf "$work"' EXIT
         ;;
     game)
-        lock_config
         mode=${2:-}
-        marker=$ZAPRET_DIR/hostlists/.game_filter.enabled
         case "$mode" in
-            off) rm -f "$marker";;
-            tcp|udp|all) printf '%s\n' "$mode" > "$marker";;
+            off|tcp|udp|all) ;;
             *) fail "game off|tcp|udp|all";;
         esac
-        "$SERVICE" restart 8>&-
+        lock_config
+        marker=$ZAPRET_DIR/hostlists/.game_filter.enabled
+        work=$(mktemp -d "$ZAPRET_DIR/.game.XXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        [ ! -f "$marker" ] || cp -p "$marker" "$work/game.previous"
+        cleanup_game() {
+            restore_game_mode "$marker" "$work"
+            restart_service || true
+            rm -rf "$work"
+        }
+        trap cleanup_game EXIT
+        trap 'exit 1' HUP INT TERM
+        write_game_mode "$mode" "$marker" "$work"
+        restart_service || fail 'не удалось применить GameFilter; возвращаем предыдущий режим'
+        trap 'rm -rf "$work"' EXIT
         ;;
     *) fail "неизвестная команда: $1";;
 esac

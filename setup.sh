@@ -4,9 +4,9 @@ set -eu
 . "$(dirname "$0")/openwrt/common.sh"
 require_router
 [ "$#" -le 1 ] || fail 'использование: sh setup.sh [папка с релизом zapret2]'
-[ ! -f /var/run/zapret-configs/scan/token ] || fail 'дождитесь окончания перебора стратегий'
+lock_config
 if ! command -v curl >/dev/null 2>&1 || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
-    prepare_downloads
+    prepare_downloads 8>&-
 fi
 
 legacy_dir=/opt/zapret
@@ -15,16 +15,17 @@ legacy_running=
 legacy_enabled=
 migrating=
 new_install=
+pending=$ZAPRET_DIR.setup-pending
 work=
 cleanup() {
     result=$?
     if [ "$result" != 0 ] && [ -n "$migrating" ]; then
         if [ -x "$SERVICE" ]; then
-            "$SERVICE" stop || true
-            "$SERVICE" disable || true
+            "$SERVICE" stop 8>&- || true
+            "$SERVICE" disable 8>&- || true
         fi
-        [ -z "$legacy_enabled" ] || "$legacy_service" enable || true
-        [ -z "$legacy_running" ] || "$legacy_service" start || true
+        [ -z "$legacy_enabled" ] || "$legacy_service" enable 8>&- || true
+        [ -z "$legacy_running" ] || "$legacy_service" start 8>&- || true
         echo 'Установка zapret2 не завершилась. Восстановлено прежнее состояние службы zapret.' >&2
     fi
     [ -z "$work" ] || rm -rf "$work"
@@ -33,7 +34,12 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ -x "$ZAPRET_DIR/nfq2/nfqws2" ] && [ -x "$SERVICE" ]; then
-    strategy=$(current_strategy) || strategy=general
+    if [ -f "$pending" ]; then
+        new_install=1
+        strategy=$(current_strategy) || strategy=
+    else
+        strategy=$(current_strategy) || strategy=general
+    fi
 else
     new_install=1
     if [ "$#" -eq 1 ]; then
@@ -54,6 +60,8 @@ else
         done
         [ -n "$upstream" ] || fail 'в архиве нет релиза zapret2'
     fi
+    mkdir -p "$(dirname "$pending")"
+    : >"$pending"
 fi
 
 # A disabled legacy install is a rollback copy after the first successful cutover.
@@ -74,16 +82,16 @@ STRATEGIES
     fi
     if "$legacy_service" enabled >/dev/null 2>&1; then
         legacy_enabled=1
-        "$legacy_service" disable
+        "$legacy_service" disable 8>&-
     fi
     if "$legacy_service" running >/dev/null 2>&1; then
         legacy_running=1
-        "$legacy_service" stop
+        "$legacy_service" stop 8>&-
     fi
 fi
 
 if [ -n "${upstream:-}" ]; then
-    (cd "$upstream" && sh ./install_easy.sh)
+    (cd "$upstream" && sh ./install_easy.sh) 8>&-
 fi
 [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq2/nfqws2" ] || fail 'штатная установка zapret2 не завершена'
 if [ -n "$migrating" ]; then
@@ -102,10 +110,16 @@ if [ -n "$new_install" ] && [ ! -e "$ZAPRET_DIR/config.router" ]; then
         source_config=$legacy_dir/config
     fi
     if [ -f "$source_config" ]; then
+        detect_firewall=
+        if [ "$source_config" = "$legacy_dir/config" ] && command -v fw4 >/dev/null 2>&1; then
+            detect_firewall=1
+        fi
         {
             printf '%s\n' 'DISABLE_IPV6=0'
-            awk '/^(FWTYPE|POSTNAT|OPENWRT_LAN|OPENWRT_WAN4|OPENWRT_WAN6|DISABLE_IPV4|DISABLE_IPV6|FLOWOFFLOAD)=/ { print }' \
-                "$source_config"
+            awk -v detect_firewall="$detect_firewall" '
+                /^FWTYPE=/ && detect_firewall { next }
+                /^(FWTYPE|POSTNAT|OPENWRT_LAN|OPENWRT_WAN4|OPENWRT_WAN6|DISABLE_IPV4|DISABLE_IPV6|FLOWOFFLOAD)=/ { print }
+            ' "$source_config"
         } >"$ZAPRET_DIR/config.router"
     fi
     if [ -n "$migrating" ] && [ -f "$legacy_dir/config.router" ]; then
@@ -114,8 +128,12 @@ if [ -n "$new_install" ] && [ ! -e "$ZAPRET_DIR/config.router" ]; then
     fi
 fi
 sh "$PROJECT_DIR/install.sh" "${strategy:-general}"
-"$SERVICE" running
-if [ -d /usr/share/luci/menu.d ] && [ -x /etc/init.d/rpcd ]; then
-    sh "$PROJECT_DIR/install-luci.sh"
-fi
+"$SERVICE" running 8>&-
+[ -z "$new_install" ] || "$SERVICE" enable 8>&-
+rm -f "$pending"
 migrating=
+if [ -d /usr/share/luci/menu.d ] && [ -x /etc/init.d/rpcd ]; then
+    if ! sh "$PROJECT_DIR/install-luci.sh"; then
+        fail 'Zapret2 запущен, но установить страницу LuCI не удалось. Повторите sh install-luci.sh.'
+    fi
+fi

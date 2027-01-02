@@ -35,8 +35,18 @@ main() {
     project=/root/zapret-configs
     # Keep an existing checkout intact until the complete new copy is ready.
     stage=$(mktemp -d /root/.zapret-configs.XXXXXX)
-    trap 'rm -rf "$work" "$stage"' EXIT
+    backup=
+    cleanup_bootstrap() {
+        trap '' HUP INT TERM
+        if [ -n "$backup" ] && [ -e "$backup/project" ] && [ ! -e "$project" ]; then
+            mv "$backup/project" "$project" || echo "Предыдущая копия проекта доступна в $backup/project" >&2
+        fi
+        rm -rf "$work" "$stage"
+    }
+    trap cleanup_bootstrap EXIT
     cp -R "$source_dir/." "$stage/"
+    . "$stage/openwrt/common.sh"
+    lock_config
     if [ -e "$project" ]; then
         backup=$(mktemp -d /root/zapret-configs.backup.XXXXXX)
         mv "$project" "$backup/project"

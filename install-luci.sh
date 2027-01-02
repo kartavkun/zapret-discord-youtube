@@ -12,8 +12,9 @@ pointer=/etc/zapret-configs-project
 
 case "${1:-}" in
     --remove)
+        lock_config
         rm -f "$menu" "$acl" "$plugin" "$view" "$pointer" /tmp/luci-indexcache
-        [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart
+        [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart 8>&-
         echo 'Приложение Zapret удалено из LuCI.'
         exit 0;;
     '') ;;
@@ -23,8 +24,9 @@ esac
 [ -d /usr/share/luci/menu.d ] && [ -x /etc/init.d/rpcd ] || fail 'сначала установите LuCI'
 [ -x "$SERVICE" ] && [ -x "$ZAPRET_DIR/nfq2/nfqws2" ] || fail 'сначала выполните sh setup.sh'
 if ! command -v flock >/dev/null 2>&1; then
-    install_openwrt_packages flock
+    install_openwrt_packages flock 8>&-
 fi
+lock_config
 [ -r /usr/share/libubox/jshn.sh ] || fail 'не найдена библиотека jshn'
 assets=$PROJECT_DIR/openwrt/luci/root
 for path in "$menu" "$acl" "$plugin" "$view"; do
@@ -45,7 +47,7 @@ for path in "$plugin" "$acl" "$view" "$menu"; do
     [ "$path" != "$plugin" ] || chmod 755 "$path"
 done
 rm -f /tmp/luci-indexcache
-/etc/init.d/rpcd restart
+/etc/init.d/rpcd restart 8>&-
 attempt=0
 until ubus -t 1 list "$name" >/dev/null 2>&1; do
     attempt=$((attempt + 1))
